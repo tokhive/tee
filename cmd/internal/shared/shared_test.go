@@ -161,6 +161,19 @@ func TestDefaultPolicyCoversTheRealAPIs(t *testing.T) {
 		{"generativelanguage.googleapis.com", "/v1beta/models/gemini-2.5-pro:generateContent", "POST"},
 		{"generativelanguage.googleapis.com", "/v1beta/models/gemini-2.5-pro:streamGenerateContent", "POST"},
 		{"generativelanguage.googleapis.com", "/v1beta/models/gemini-2.5-pro:countTokens", "POST"},
+		// Google Vertex AI: a Gemini model on an express-mode API key, a
+		// publisher model under a project and location (Gemini, or Claude as a
+		// partner model) on the global and regional hosts, and the
+		// OpenAI-compatible endpoint.
+		{"aiplatform.googleapis.com", "/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "POST"},
+		{"aiplatform.googleapis.com", "/v1/projects/p-123/locations/global/publishers/google/models/gemini-2.5-pro:generateContent", "POST"},
+		{"aiplatform.googleapis.com", "/v1/projects/p-123/locations/global/endpoints/openapi/chat/completions", "POST"},
+		{"us-central1-aiplatform.googleapis.com", "/v1/projects/p-123/locations/us-central1/publishers/google/models/gemini-2.5-pro:countTokens", "POST"},
+		{"us-east5-aiplatform.googleapis.com", "/v1/projects/p-123/locations/us-east5/publishers/anthropic/models/claude-sonnet-4-5:rawPredict", "POST"},
+		{"europe-west1-aiplatform.googleapis.com", "/v1beta1/projects/p-123/locations/europe-west1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "POST"},
+		{"europe-west4-aiplatform.googleapis.com", "/v1/projects/p-123/locations/europe-west4/publishers/google/models/gemini-2.5-pro:generateContent", "POST"},
+		{"asia-southeast1-aiplatform.googleapis.com", "/v1/projects/p-123/locations/asia-southeast1/publishers/anthropic/models/claude-sonnet-4-5:streamRawPredict", "POST"},
+		{"asia-northeast1-aiplatform.googleapis.com", "/v1/projects/p-123/locations/asia-northeast1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "POST"},
 		// xAI Grok: the API on every shape, and a SuperGrok subscription on the
 		// Grok CLI's chat proxy.
 		{"api.x.ai", "/v1/chat/completions", "POST"},

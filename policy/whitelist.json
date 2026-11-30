@@ -9,6 +9,13 @@
     "cloudcode-pa.googleapis.com",
     "daily-cloudcode-pa.googleapis.com",
     "generativelanguage.googleapis.com",
+    "aiplatform.googleapis.com",
+    "us-central1-aiplatform.googleapis.com",
+    "us-east5-aiplatform.googleapis.com",
+    "europe-west1-aiplatform.googleapis.com",
+    "europe-west4-aiplatform.googleapis.com",
+    "asia-southeast1-aiplatform.googleapis.com",
+    "asia-northeast1-aiplatform.googleapis.com",
     "api.x.ai",
     "cli-chat-proxy.grok.com",
     "api.meta.ai",
@@ -72,6 +79,42 @@
     {
       "methods": ["POST"],
       "path": "/v1beta/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1/publishers/google/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1beta1/publishers/google/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1/projects/{project}/locations/{location}/publishers/{publisher}/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1beta1/projects/{project}/locations/{location}/publishers/{publisher}/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1/projects/{project}/locations/{location}/endpoints/openapi",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1beta1/projects/{project}/locations/{location}/endpoints/openapi",
       "allow_stream": true,
       "query_keys": ["alt"]
     },

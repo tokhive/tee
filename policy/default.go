@@ -54,7 +54,9 @@ var defaultWhitelist []byte
 // supply — OpenAI, Anthropic, Google, xAI Grok, Meta Muse, Zhipu GLM, Moonshot
 // Kimi, DeepSeek and MiniMax — on their API hosts, their mainland and
 // international hosts where they run both, and the hosts their subscription
-// clients (ChatGPT, Gemini CLI, Grok CLI, Kimi Code) speak to; the API reseller
+// clients (ChatGPT, Gemini CLI, Grok CLI, Kimi Code) speak to; Google Vertex AI
+// on its global host and the regional hosts its Gemini and partner models are
+// most often served from; the API reseller
 // the market falls back to when no subscription account can serve a request
 // (wokey); and the mock host the simulation runs every shape behind. Vendors
 // are admitted all at once rather than as each is launched, because every
@@ -63,7 +65,10 @@ var defaultWhitelist []byte
 // Rules are not tied to a host: each admits its path family on every host
 // above. They cover the OpenAI chat completions and Responses shapes, the
 // Anthropic Messages shape, the ChatGPT Codex endpoints, Google's Code Assist
-// and AI Studio generation, the streaming-session endpoint, and the prefixes
+// and AI Studio generation, Vertex AI generation (a publisher model reached by
+// an express-mode API key, or under a project and location with a service
+// account's token, and the OpenAI-compatible endpoint there), the
+// streaming-session endpoint, and the prefixes
 // the other vendors mount those same shapes under (DeepSeek's bare root,
 // Zhipu's /api/paas/v4 and /api/coding/paas/v4, Kimi Code's /coding/v1, and
 // the /anthropic and /api/anthropic Messages endpoints). The simulation serves

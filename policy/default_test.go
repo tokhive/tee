@@ -198,3 +198,47 @@ func TestDefaultWhitelistAdmitsCompressedBodiesAndTokenCounts(t *testing.T) {
 		t.Fatalf("Anthropic count_tokens was refused: %v", err)
 	}
 }
+
+// TestDefaultWhitelistAdmitsVertexAI pins Google Vertex AI's generation shapes:
+// a Gemini model reached by an express-mode API key on the global host, a
+// publisher model (Gemini or a partner's, such as Claude) under a project and
+// location with a service account's token, and the OpenAI-compatible endpoint
+// there. The credential travels in a header the enclave injects, never in the
+// query: a key in ?key= would reach the upstream's logs and is refused.
+func TestDefaultWhitelistAdmitsVertexAI(t *testing.T) {
+	p, err := Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	now := time.Now()
+	spec := func(host, path, query string) jobs.Spec {
+		return jobs.Spec{
+			Version: jobs.VersionV1, JobID: make([]byte, jobs.JobIDLength), Provider: "provider",
+			Method: "POST", Host: host, Path: path, Query: query, Headers: map[string]string{"content-type": "application/json"},
+			BodyHash: bodyHash(`{}`), Nonce: make([]byte, jobs.MinNonceLength),
+			ExpiresAt: now.Unix() + 60, MaxResponseBytes: 1 << 20, Stream: true,
+		}
+	}
+	for name, admitted := range map[string]jobs.Spec{
+		"express mode":          spec("aiplatform.googleapis.com:443", "/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "alt=sse"),
+		"express mode, v1beta1": spec("aiplatform.googleapis.com:443", "/v1beta1/publishers/google/models/gemini-2.5-pro:generateContent", ""),
+		"global location":       spec("aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/global/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "alt=sse"),
+		"regional Gemini":       spec("us-central1-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/us-central1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "alt=sse"),
+		"Claude on Vertex":      spec("us-east5-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/us-east5/publishers/anthropic/models/claude-sonnet-4-5:streamRawPredict", ""),
+		"OpenAI-compatible":     spec("aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/global/endpoints/openapi/chat/completions", ""),
+	} {
+		if _, err := p.AuthorizeAt(admitted, now); err != nil {
+			t.Errorf("%s was refused: %v", name, err)
+		}
+	}
+	for name, refused := range map[string]jobs.Spec{
+		"a key in the query":      spec("aiplatform.googleapis.com:443", "/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "alt=sse&key=AIza-secret"),
+		"a region not listed":     spec("me-central1-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/me-central1/publishers/google/models/gemini-2.5-pro:generateContent", ""),
+		"another Vertex API":      spec("us-central1-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/us-central1/datasets", ""),
+		"a custom model endpoint": spec("us-central1-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/us-central1/endpoints/1234:predict", ""),
+	} {
+		if _, err := p.AuthorizeAt(refused, now); err == nil {
+			t.Errorf("%s was admitted", name)
+		}
+	}
+}
