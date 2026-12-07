@@ -227,7 +227,7 @@ func TestDefaultPolicyCoversTheRealAPIs(t *testing.T) {
 	}
 	for _, header := range []string{"content-type", "chatgpt-account-id", "originator", "session-id", "anthropic-version", "anthropic-beta", "x-claude-code-session-id", "x-stainless-helper-method",
 		// What the Codex client sends a subscription on every request.
-		"x-openai-internal-codex-responses-lite", "x-codex-beta-features", "x-codex-turn-state", "x-codex-turn-metadata", "x-codex-window-id", "x-codex-parent-thread-id", "x-openai-subagent", "x-codex-installation-id", "x-codex-routing-hint",
+		"x-openai-internal-codex-responses-lite", "x-codex-beta-features", "x-codex-turn-state", "x-codex-turn-metadata", "x-codex-window-id", "x-codex-parent-thread-id", "x-openai-subagent", "x-codex-installation-id", "x-codex-exclude", "x-codex-exclude-stream-fields", "x-codex-routing-hint",
 		// A request body the market compressed.
 		"content-encoding",
 		// What the Grok CLI sends a SuperGrok subscription.
