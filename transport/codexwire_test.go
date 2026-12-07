@@ -66,6 +66,9 @@ func TestCodexRequestHeadMatchesTheCapture(t *testing.T) {
 	}
 }
 
+// What the built-in provider adds over HTTPS (version, the routing hint and
+// a zstd body), the sub-agent headers and the installation id, read from
+// codex-rs; and a header Codex never sends, placed after them all.
 func TestCodexRequestHeadPlacesTheRest(t *testing.T) {
 	got := string(buildRequestHead(tee.Request{
 		Method: "POST", Host: "chatgpt.com:443", Path: "/backend-api/codex/responses",
@@ -74,22 +77,26 @@ func TestCodexRequestHeadPlacesTheRest(t *testing.T) {
 			"x-codex-turn-state": "s", "x-codex-beta-features": "b", "x-openai-subagent": "review",
 			"x-codex-parent-thread-id": "p", "x-codex-window-id": "w", "Authorization": "Bearer t",
 			"x-codex-installation-id": "i", "x-openai-internal-codex-responses-lite": "true", "x-client-request-id": "r",
+			"Content-Encoding": "zstd", "x-codex-exclude-stream-fields": "f", "x-extra": "e",
 		},
 		Body: []byte("{}"),
 	}))
 	want := "POST /backend-api/codex/responses HTTP/1.1\r\n" +
+		"version: 0.174.0\r\n" +
+		"x-codex-exclude-stream-fields: f\r\n" +
 		"x-codex-beta-features: b\r\n" +
 		"x-codex-turn-state: s\r\n" +
 		"x-codex-window-id: w\r\n" +
 		"x-codex-parent-thread-id: p\r\n" +
 		"x-openai-subagent: review\r\n" +
 		"x-openai-internal-codex-responses-lite: true\r\n" +
+		"x-codex-routing-hint: model=m\r\n" +
 		"x-codex-installation-id: i\r\n" +
 		"x-client-request-id: r\r\n" +
 		"authorization: Bearer t\r\n" +
 		"user-agent: ua\r\n" +
-		"version: 0.174.0\r\n" +
-		"x-codex-routing-hint: model=m\r\n" +
+		"content-encoding: zstd\r\n" +
+		"x-extra: e\r\n" +
 		"accept-encoding: zstd,gzip\r\n" +
 		"host: chatgpt.com\r\n" +
 		"content-length: 2\r\n" +

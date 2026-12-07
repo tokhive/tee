@@ -125,9 +125,12 @@ TEE 自己写 HTTP/1.1 请求头，不经过标准库的 `http.Transport`。写�
   - 调用方没给 `User-Agent` 时写 `Go-http-client/1.1`；给了空值就不写。
   - 没有请求体时，只有 POST、PUT、PATCH 带 `Content-Length: 0`。
   - 上游回 `Content-Encoding: gzip` 时，TEE 先解压再交给 Hub。`MaxResponseBytes` 和回执的 `StreamHash` 都按解压后的字节算，和 Hub 收到的一致；`Content-Encoding`、`Content-Length` 不再出现在响应头里。
-- **chatgpt.com**：照 Codex（Rust reqwest）的写法，和 Codex 0.174.0 的 HTTPS 抓包一致（只少了 `cookie`，TEE 没有）。
-  - 头名全部小写。先按 Codex 加入的顺序写已知的头：`x-codex-exclude-stream-fields`、`x-codex-exclude`、`x-codex-beta-features`、`x-codex-turn-state`、`x-codex-window-id`、`x-codex-turn-metadata`、`x-codex-parent-thread-id`、`x-openai-subagent`、`x-openai-internal-codex-responses-lite`、`x-codex-installation-id`、`x-client-request-id`、`session-id`、`thread-id`、`accept`、`content-type`、`authorization`、`chatgpt-account-id`、`originator`、`user-agent`。
-  - 其余的头（如 `version`、`x-codex-routing-hint`，HTTPS 模式的 Codex 不发）按名称排序，接在 `user-agent` 后面。
+- **chatgpt.com**：照 Codex（Rust reqwest）内置 `openai` provider 走 HTTPS 时的写法。Codex 0.174.0 的 HTTPS 抓包用的是关掉 WebSocket 的自定义 provider，头的顺序和抓包一致（只少了 `cookie`，TEE 没有）；内置 provider 多出的三项按 codex-rs 源码放：
+  - `version` 是内置 provider 唯一的固定头，provider 的头排在最前。
+  - `x-codex-routing-hint` 只在 ChatGPT 登录、内置 provider 时发，紧跟 `x-openai-internal-codex-responses-lite`。
+  - 同样条件下请求体用 zstd 压缩（`enable_request_compression` 默认开启），`content-encoding` 在压缩时加入，排在 Codex 设置的所有头之后。
+  - 头名全部小写。先按 Codex 加入的顺序写已知的头：`version`、`x-codex-exclude-stream-fields`、`x-codex-exclude`、`x-codex-beta-features`、`x-codex-turn-state`、`x-codex-window-id`、`x-codex-turn-metadata`、`x-codex-parent-thread-id`、`x-openai-subagent`、`x-openai-internal-codex-responses-lite`、`x-codex-routing-hint`、`x-codex-installation-id`、`x-client-request-id`、`session-id`、`thread-id`、`accept`、`content-type`、`authorization`、`chatgpt-account-id`、`originator`、`user-agent`、`content-encoding`。
+  - Codex 不发的头按名称排序，接在 `content-encoding` 后面。
   - 最后是 `accept-encoding: zstd,gzip`、`host`（不带 `:443`）和 `content-length`。不发 `Connection`。没有请求体时，同样只有 POST、PUT、PATCH 带 `content-length: 0`。
   - 上游回 `Content-Encoding: zstd` 或 `gzip` 时，TEE 解压后再交给 Hub，规则同上。zstd 解码最多占用 64 MiB 内存。
 - **其他主机**：`Host`、`Connection: keep-alive`、调用方的头和注入的凭证（顺序不固定，头名照作业里的写法）、`Content-Length`。不发 `Accept-Encoding`，上游自行压缩的响应原样转发。
