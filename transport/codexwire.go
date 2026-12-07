@@ -38,16 +38,34 @@ import (
 // what reqwest adds itself: accept-encoding, the cookie, host and
 // content-length. No connection header. The TEE has no cookie to send, so that
 // line is the one it leaves out.
+//
+// The capture went through a provider configured to point at the same URL
+// with WebSocket off: Codex's built-in openai provider always speaks
+// WebSocket first and falls back to HTTPS. The built-in provider adds three
+// things over HTTPS that the capture cannot show, all read from codex-rs:
+//
+//   - version, its one configured header (model-provider-info
+//     create_openai_provider). Provider headers come first.
+//   - x-codex-routing-hint, sent for a ChatGPT sign-in on the built-in
+//     provider, inserted right after x-openai-internal-codex-responses-lite.
+//   - A zstd body (enable_request_compression, on by default, for the same
+//     sign-in and provider). The content-encoding header is inserted when the
+//     body is compressed, after every header Codex set.
+//
+// The market speaks HTTPS and sends all three, so the head is the built-in
+// provider's fallback.
 
-// codexHeaderOrder is the order Codex 0.174.0 inserts its request headers in
-// (codex-rs core/src/client.rs build_responses_headers, then
-// responses_metadata.rs compatibility_headers, then codex-api
-// endpoint/responses.rs, then the auth and client headers), as the capture
-// shows it. x-codex-parent-thread-id and x-openai-subagent come from the
-// source alone: the capture has no sub-agent. So does x-codex-installation-id,
-// which Codex after 0.174.0 (0.175.0-alpha.10 on) adds to the extra headers
-// right after them, when it attaches the token itself.
+// codexHeaderOrder is the order Codex inserts its request headers in: the
+// provider's (version, then x-codex-exclude-stream-fields), the extra headers
+// (core/src/client.rs build_responses_headers, responses_metadata.rs
+// compatibility_headers, the Responses Lite flag, the routing hint and, after
+// 0.174.0, the installation id), then codex-api endpoint/responses.rs, the
+// auth and client headers, and content-encoding. x-codex-parent-thread-id and
+// x-openai-subagent come from the source alone: the capture has no sub-agent.
+// So does x-codex-installation-id, which Codex after 0.174.0
+// (0.175.0-alpha.10 on) sends when it attaches the token itself.
 var codexHeaderOrder = []string{
+	"version",
 	"x-codex-exclude-stream-fields",
 	"x-codex-exclude",
 	"x-codex-beta-features",
@@ -57,6 +75,7 @@ var codexHeaderOrder = []string{
 	"x-codex-parent-thread-id",
 	"x-openai-subagent",
 	"x-openai-internal-codex-responses-lite",
+	"x-codex-routing-hint",
 	"x-codex-installation-id",
 	"x-client-request-id",
 	"session-id",
@@ -67,6 +86,7 @@ var codexHeaderOrder = []string{
 	"chatgpt-account-id",
 	"originator",
 	"user-agent",
+	"content-encoding",
 }
 
 // codexHeaderRank is each known header's place in codexHeaderOrder.
@@ -89,9 +109,8 @@ func writesLikeCodex(host string) bool {
 
 // buildCodexRequestHead renders a request's line and headers the way Codex
 // does (see the comment above), up to and including the blank line. A header
-// Codex does not send over HTTPS (Hive still adds version and
-// x-codex-routing-hint) goes after user-agent, sorted by name, so the head is
-// the same for the same request every time.
+// Codex does not send goes after content-encoding, sorted by name, so the head
+// is the same for the same request every time.
 func buildCodexRequestHead(req tee.Request) []byte {
 	var buf bytes.Buffer
 
