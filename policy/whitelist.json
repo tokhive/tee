@@ -201,6 +201,7 @@
       "x-codex-window-id",
       "x-codex-parent-thread-id",
       "x-openai-subagent",
+      "x-codex-installation-id",
       "x-codex-routing-hint",
       "anthropic-version",
       "anthropic-beta",
