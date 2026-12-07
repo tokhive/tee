@@ -2,10 +2,7 @@ package transport
 
 import (
 	"bytes"
-	"compress/gzip"
 	"fmt"
-	"io"
-	"net"
 	"net/textproto"
 	"sort"
 	"strings"
@@ -34,7 +31,7 @@ import (
 // canonical form sorted by name, then the Accept-Encoding the transport adds
 // itself. No Connection header: keep-alive is HTTP/1.1's default and Go does
 // not say it. Because Go asked for gzip, Go also takes the gzip answer apart
-// before its caller sees it, and so does the exchange here (see gzipBody).
+// before its caller sees it, and so does the exchange here (see decodedBody).
 
 // googleAPIDomain is the suffix of every Google API host the policy admits:
 // cloudcode-pa, daily-cloudcode-pa, generativelanguage and the Vertex hosts.
@@ -46,11 +43,7 @@ const goDefaultUserAgent = "Go-http-client/1.1"
 // writesLikeGo reports whether a request to host is written the way Go's
 // net/http writes it. host may carry a port.
 func writesLikeGo(host string) bool {
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
-	}
-	return strings.HasSuffix(strings.ToLower(name), googleAPIDomain)
+	return strings.HasSuffix(hostName(host), googleAPIDomain)
 }
 
 // buildGoRequestHead renders a request's line and headers the way Go's
@@ -98,8 +91,8 @@ func buildGoRequestHead(req tee.Request) []byte {
 	for _, h := range headers {
 		fmt.Fprintf(&buf, "%s: %s\r\n", h.canonical, h.value)
 	}
-	if requestedGzip(req) {
-		buf.WriteString("Accept-Encoding: gzip\r\n")
+	if accepted := acceptedEncodings(req); accepted != "" {
+		fmt.Fprintf(&buf, "Accept-Encoding: %s\r\n", accepted)
 	}
 	buf.WriteString("\r\n")
 	return buf.Bytes()
@@ -114,45 +107,3 @@ func goSendsContentLength(method string, bodyLen int) bool {
 	}
 	return method == "POST" || method == "PUT" || method == "PATCH"
 }
-
-// requestedGzip reports whether the head written for req carries the
-// Accept-Encoding: gzip that net/http adds on its own: on a request to a Google
-// host, unless the method is HEAD or the caller set Accept-Encoding or Range.
-// It is also the only case in which the exchange takes a gzip answer apart.
-func requestedGzip(req tee.Request) bool {
-	if !writesLikeGo(req.Host) || req.Method == "HEAD" {
-		return false
-	}
-	for name := range req.Headers {
-		switch textproto.CanonicalMIMEHeaderKey(name) {
-		case "Accept-Encoding", "Range":
-			return false
-		}
-	}
-	return true
-}
-
-// gzipBody decodes a gzip response body as it is read, the way net/http's
-// transport does for a request it asked gzip for. The decoder is opened on the
-// first read, so an empty body (a 204, a HEAD) ends cleanly instead of failing
-// to find a gzip header. Reading it to the end reads the framed body to the
-// end, so a connection that served a gzip answer can still be pooled.
-type gzipBody struct {
-	body io.ReadCloser
-	zr   *gzip.Reader
-	err  error
-}
-
-func (g *gzipBody) Read(p []byte) (int, error) {
-	if g.zr == nil {
-		if g.err == nil {
-			g.zr, g.err = gzip.NewReader(g.body)
-		}
-		if g.err != nil {
-			return 0, g.err
-		}
-	}
-	return g.zr.Read(p)
-}
-
-func (g *gzipBody) Close() error { return g.body.Close() }

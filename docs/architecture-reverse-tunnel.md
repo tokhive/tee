@@ -161,7 +161,7 @@ Hub 的 TeeRelay 依赖网络边界自证（受信的 Hub↔TEE 通道）。任�
 
 ## 10. 风险与边界
 
-**手工 HTTP/1.1 的分帧风险**。请求侧自写部分只有序列化（无自动行为恰是安全属性；唯一例外是 Google 主机照 Go `net/http` 请求 gzip 并在 TEE 内解压，见 tee-interface.md 3.1.1），响应分帧交给 http.ReadResponse 由标准库消化；截断、超尺寸、chunked 有既有场景兜底，连接驻留补充 Keep-Alive 复用与作废重建的专项断言。
+**手工 HTTP/1.1 的分帧风险**。请求侧自写部分只有序列化（无自动行为恰是安全属性；例外是 Google 主机和 chatgpt.com 照各自客户端（Go `net/http`、Codex）请求压缩并在 TEE 内解压，见 tee-interface.md 3.1.1），响应分帧交给 http.ReadResponse 由标准库消化；截断、超尺寸、chunked 有既有场景兜底，连接驻留补充 Keep-Alive 复用与作废重建的专项断言。
 
 **仅支持 HTTP/2 的上游不可用**。ALPN 锁 1.1 是显式连接模型的前提；主流 AI API 兼容 1.1，h2 多路复用留待后续。
 

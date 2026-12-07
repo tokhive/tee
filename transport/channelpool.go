@@ -260,12 +260,12 @@ func (ch *channel) exchange(ctx context.Context, req tee.Request, onChunk func([
 	if err != nil {
 		return false, tee.Response{}, ch.fail(tee.StageTTFB, fmt.Errorf("read response headers: %w", err))
 	}
-	// A gzip answer to the gzip the head asked for is decoded here, as net/http
-	// decodes it, so the caller, the response cap and the receipt's stream
-	// digest all see the body the client would have seen. The headers that
-	// describe the encoded body go with it.
-	if requestedGzip(req) && strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
-		resp.Body = &gzipBody{body: resp.Body}
+	// An answer in a coding the head asked for is decoded here, as the client
+	// written for decodes it, so the caller, the response cap and the
+	// receipt's stream digest all see the body the client would have seen.
+	// The headers that describe the encoded body go with it.
+	if body, decoded := decodedBody(req, resp.Header.Get("Content-Encoding"), resp.Body); decoded {
+		resp.Body = body
 		resp.Header.Del("Content-Encoding")
 		resp.Header.Del("Content-Length")
 		resp.ContentLength = -1
@@ -348,11 +348,15 @@ func (ch *channel) writeRequest(head, body []byte) (int, error) {
 // gzip, no retry, no redirect, and no environment proxy here — every byte is
 // one the TEE decided to send, so the signed receipt can describe it exactly.
 //
-// A request to a Google host is the one exception: it is written the way Go's
-// net/http writes it, Accept-Encoding: gzip included (see buildGoRequestHead).
+// Google hosts and chatgpt.com are the exceptions: their requests are written
+// the way the client the market speaks as writes them, Accept-Encoding
+// included (see wire.go).
 func buildRequestHead(req tee.Request) []byte {
-	if writesLikeGo(req.Host) {
+	switch {
+	case writesLikeGo(req.Host):
 		return buildGoRequestHead(req)
+	case writesLikeCodex(req.Host):
+		return buildCodexRequestHead(req)
 	}
 	var buf bytes.Buffer
 

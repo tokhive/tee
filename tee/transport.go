@@ -60,10 +60,10 @@ var ErrNoTransport = errors.New("no transport configured")
 // The headers here are the final set. The transport must not add, rewrite, or
 // remove any of them: what it sends is what the receipt will describe, and a
 // transport that quietly "helps" would desynchronise the two. It adds only the
-// framing headers it owns (Host, Content-Length, and either Connection or, on a
-// Google host written the way Go's net/http writes it, User-Agent's default and
-// Accept-Encoding: gzip), and on a Google host it writes the names in their
-// canonical case.
+// framing headers it owns (Host, Content-Length, and either Connection or, on
+// a Google host or chatgpt.com, what that host's client adds itself:
+// Accept-Encoding, and Go's default User-Agent), and on those hosts it writes
+// the names and their order the way that client does (see transport/wire.go).
 type Request struct {
 	Method string
 	// Provider names which provider's network egress this request must ride.
