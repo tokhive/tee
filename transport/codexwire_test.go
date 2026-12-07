@@ -73,6 +73,7 @@ func TestCodexRequestHeadPlacesTheRest(t *testing.T) {
 			"Version": "0.174.0", "x-codex-routing-hint": "model=m", "user-agent": "ua",
 			"x-codex-turn-state": "s", "x-codex-beta-features": "b", "x-openai-subagent": "review",
 			"x-codex-parent-thread-id": "p", "x-codex-window-id": "w", "Authorization": "Bearer t",
+			"x-codex-installation-id": "i", "x-openai-internal-codex-responses-lite": "true", "x-client-request-id": "r",
 		},
 		Body: []byte("{}"),
 	}))
@@ -82,6 +83,9 @@ func TestCodexRequestHeadPlacesTheRest(t *testing.T) {
 		"x-codex-window-id: w\r\n" +
 		"x-codex-parent-thread-id: p\r\n" +
 		"x-openai-subagent: review\r\n" +
+		"x-openai-internal-codex-responses-lite: true\r\n" +
+		"x-codex-installation-id: i\r\n" +
+		"x-client-request-id: r\r\n" +
 		"authorization: Bearer t\r\n" +
 		"user-agent: ua\r\n" +
 		"version: 0.174.0\r\n" +

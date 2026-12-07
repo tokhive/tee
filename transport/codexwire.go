@@ -44,7 +44,9 @@ import (
 // responses_metadata.rs compatibility_headers, then codex-api
 // endpoint/responses.rs, then the auth and client headers), as the capture
 // shows it. x-codex-parent-thread-id and x-openai-subagent come from the
-// source alone: the capture has no sub-agent.
+// source alone: the capture has no sub-agent. So does x-codex-installation-id,
+// which Codex after 0.174.0 (0.175.0-alpha.10 on) adds to the extra headers
+// right after them, when it attaches the token itself.
 var codexHeaderOrder = []string{
 	"x-codex-exclude-stream-fields",
 	"x-codex-exclude",
@@ -55,6 +57,7 @@ var codexHeaderOrder = []string{
 	"x-codex-parent-thread-id",
 	"x-openai-subagent",
 	"x-openai-internal-codex-responses-lite",
+	"x-codex-installation-id",
 	"x-client-request-id",
 	"session-id",
 	"thread-id",
