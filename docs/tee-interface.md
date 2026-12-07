@@ -126,7 +126,7 @@ TEE 自己写 HTTP/1.1 请求头，不经过标准库的 `http.Transport`。写�
   - 没有请求体时，只有 POST、PUT、PATCH 带 `Content-Length: 0`。
   - 上游回 `Content-Encoding: gzip` 时，TEE 先解压再交给 Hub。`MaxResponseBytes` 和回执的 `StreamHash` 都按解压后的字节算，和 Hub 收到的一致；`Content-Encoding`、`Content-Length` 不再出现在响应头里。
 - **chatgpt.com**：照 Codex（Rust reqwest）的写法，和 Codex 0.174.0 的 HTTPS 抓包一致（只少了 `cookie`，TEE 没有）。
-  - 头名全部小写。先按 Codex 加入的顺序写已知的头：`x-codex-exclude-stream-fields`、`x-codex-exclude`、`x-codex-beta-features`、`x-codex-turn-state`、`x-codex-window-id`、`x-codex-turn-metadata`、`x-codex-parent-thread-id`、`x-openai-subagent`、`x-openai-internal-codex-responses-lite`、`x-client-request-id`、`session-id`、`thread-id`、`accept`、`content-type`、`authorization`、`chatgpt-account-id`、`originator`、`user-agent`。
+  - 头名全部小写。先按 Codex 加入的顺序写已知的头：`x-codex-exclude-stream-fields`、`x-codex-exclude`、`x-codex-beta-features`、`x-codex-turn-state`、`x-codex-window-id`、`x-codex-turn-metadata`、`x-codex-parent-thread-id`、`x-openai-subagent`、`x-openai-internal-codex-responses-lite`、`x-codex-installation-id`、`x-client-request-id`、`session-id`、`thread-id`、`accept`、`content-type`、`authorization`、`chatgpt-account-id`、`originator`、`user-agent`。
   - 其余的头（如 `version`、`x-codex-routing-hint`，HTTPS 模式的 Codex 不发）按名称排序，接在 `user-agent` 后面。
   - 最后是 `accept-encoding: zstd,gzip`、`host`（不带 `:443`）和 `content-length`。不发 `Connection`。没有请求体时，同样只有 POST、PUT、PATCH 带 `content-length: 0`。
   - 上游回 `Content-Encoding: zstd` 或 `gzip` 时，TEE 解压后再交给 Hub，规则同上。zstd 解码最多占用 64 MiB 内存。
