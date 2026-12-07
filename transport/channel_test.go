@@ -567,8 +567,9 @@ func TestChannelCompressedBodyPassesThroughVerbatim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Do: %v", err)
 	}
-	// The hand-serialised request adds no Accept-Encoding, and http.ReadResponse
-	// does not decompress, so a provider-caused gzip body arrives verbatim.
+	// A request to a host other than Google's adds no Accept-Encoding, and
+	// http.ReadResponse does not decompress, so a provider-caused gzip body
+	// arrives verbatim. Google hosts are the exception (see gowire.go).
 	if got, _ := sawAcceptEncoding.Load().(string); got != "" {
 		t.Errorf("transport injected Accept-Encoding: %q", got)
 	}

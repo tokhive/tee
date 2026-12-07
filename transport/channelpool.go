@@ -260,6 +260,17 @@ func (ch *channel) exchange(ctx context.Context, req tee.Request, onChunk func([
 	if err != nil {
 		return false, tee.Response{}, ch.fail(tee.StageTTFB, fmt.Errorf("read response headers: %w", err))
 	}
+	// A gzip answer to the gzip the head asked for is decoded here, as net/http
+	// decodes it, so the caller, the response cap and the receipt's stream
+	// digest all see the body the client would have seen. The headers that
+	// describe the encoded body go with it.
+	if requestedGzip(req) && strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		resp.Body = &gzipBody{body: resp.Body}
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
+		resp.ContentLength = -1
+		resp.Uncompressed = true
+	}
 	status = tee.Response{StatusCode: uint32(resp.StatusCode), Headers: resp.Header}
 
 	// The body stage opens before the response start is reported, so ttfb ends
@@ -336,7 +347,13 @@ func (ch *channel) writeRequest(head, body []byte) (int, error) {
 // http.ReadResponse; the request itself is written byte-for-byte. There is no
 // gzip, no retry, no redirect, and no environment proxy here — every byte is
 // one the TEE decided to send, so the signed receipt can describe it exactly.
+//
+// A request to a Google host is the one exception: it is written the way Go's
+// net/http writes it, Accept-Encoding: gzip included (see buildGoRequestHead).
 func buildRequestHead(req tee.Request) []byte {
+	if writesLikeGo(req.Host) {
+		return buildGoRequestHead(req)
+	}
 	var buf bytes.Buffer
 
 	target := req.Path
