@@ -115,6 +115,23 @@ connection, proxy-authorization, te, upgrade
 
 原因：凭证注入、请求分帧、连接语义都归 TEE 管；这些头可被用来夹带第二个请求或泄露/篡改凭证。
 
+### 3.1.1 请求头怎么落到网线上
+
+TEE 自己写 HTTP/1.1 请求头，不经过标准库的 `http.Transport`。写法按目标主机分三种：
+
+- **Google 主机（`*.googleapis.com`）**：照 Go `net/http` 的写法，和 Antigravity CLI 抓包逐字节一致。
+  - 顺序：`Host`、`User-Agent`、`Content-Length`，其余头按规范名排序，最后是 `Accept-Encoding: gzip`。
+  - 头名写成规范形式（`Content-Type`）。`Host` 不带 `:443`。不发 `Connection`。
+  - 调用方没给 `User-Agent` 时写 `Go-http-client/1.1`；给了空值就不写。
+  - 没有请求体时，只有 POST、PUT、PATCH 带 `Content-Length: 0`。
+  - 上游回 `Content-Encoding: gzip` 时，TEE 先解压再交给 Hub。`MaxResponseBytes` 和回执的 `StreamHash` 都按解压后的字节算，和 Hub 收到的一致；`Content-Encoding`、`Content-Length` 不再出现在响应头里。
+- **chatgpt.com**：照 Codex（Rust reqwest）的写法，和 Codex 0.174.0 的 HTTPS 抓包一致（只少了 `cookie`，TEE 没有）。
+  - 头名全部小写。先按 Codex 加入的顺序写已知的头：`x-codex-exclude-stream-fields`、`x-codex-exclude`、`x-codex-beta-features`、`x-codex-turn-state`、`x-codex-window-id`、`x-codex-turn-metadata`、`x-codex-parent-thread-id`、`x-openai-subagent`、`x-openai-internal-codex-responses-lite`、`x-client-request-id`、`session-id`、`thread-id`、`accept`、`content-type`、`authorization`、`chatgpt-account-id`、`originator`、`user-agent`。
+  - 其余的头（如 `version`、`x-codex-routing-hint`，HTTPS 模式的 Codex 不发）按名称排序，接在 `user-agent` 后面。
+  - 最后是 `accept-encoding: zstd,gzip`、`host`（不带 `:443`）和 `content-length`。不发 `Connection`。没有请求体时，同样只有 POST、PUT、PATCH 带 `content-length: 0`。
+  - 上游回 `Content-Encoding: zstd` 或 `gzip` 时，TEE 解压后再交给 Hub，规则同上。zstd 解码最多占用 64 MiB 内存。
+- **其他主机**：`Host`、`Connection: keep-alive`、调用方的头和注入的凭证（顺序不固定，头名照作业里的写法）、`Content-Length`。不发 `Accept-Encoding`，上游自行压缩的响应原样转发。
+
 ### 3.2 关于"模型"
 
 TEE **不感知模型**：JobSpec 无模型字段，回执也不含模型。模型→价格的映射由 Hub 侧维护（卖家报价表），因此**回执不能证明"用了哪个模型"**，只能证明"发生了这次字节交换、多少字节、什么完成状态"。若你的业务需要价格审计，请在 Hub 侧留痕。
