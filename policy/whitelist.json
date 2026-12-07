@@ -202,6 +202,8 @@
       "x-codex-parent-thread-id",
       "x-openai-subagent",
       "x-codex-installation-id",
+      "x-codex-exclude",
+      "x-codex-exclude-stream-fields",
       "x-codex-routing-hint",
       "anthropic-version",
       "anthropic-beta",
