@@ -147,7 +147,7 @@
     },
     {
       "methods": ["POST"],
-      "path": "/api/paas/v4/responses",
+      "path": "/api/v1/responses",
       "allow_stream": true
     },
     {
