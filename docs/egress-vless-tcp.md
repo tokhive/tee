@@ -49,6 +49,7 @@ uuid = HMAC-SHA256(HIVE_EGRESS_KEY, "vless|" + lease_token)[0:16]
 | 卖家规则 | 域名后缀黑白名单照旧，最长后缀优先，`bps: 0` 表示拒绝 |
 | 字节 | 同一条租约的字节上限，两条入口共享；达到上限即关闭 |
 | 并发 | 同一条租约的流上限，两条入口共享 |
+| 速率 | 令牌桶按**租约**创建，租约内所有流共用一个额度；8 条并行流不会把上限乘成 8 倍 |
 | 租约 | 释放、过期即失效，正在跑的流由定时器关闭 |
 
 ## 5. 传输与部署
@@ -66,7 +67,8 @@ VLESS 自身不加密。公网入口必须是 **VLESS over TLS**，证书由 Hiv
 
 - `HIVE_EGRESS_VLESS_ADDR` 需要 `HIVE_EGRESS_KEY`，否则 Hive 拒绝启动。
 - `HIVE_EGRESS_VLESS_PUBLIC` 需要 `HIVE_EGRESS_VLESS_ADDR`，否则链接会指向一个没人监听的地址，`hive config check` 报失败。
-- 不设 `HIVE_EGRESS_VLESS_PUBLIC` 时，控制台与订阅**不输出** `vless://` 链接（入口可以是私有的）。
+- 设了 `HIVE_EGRESS_VLESS_ADDR` 却没有 `HIVE_EGRESS_VLESS_PUBLIC` 时，Hive 拒绝启动：入口未发布时租约拿不到 UUID，这个监听会拒绝所有连接。
+- 监听面同时最多服务 2048 条连接；未认证连接最多占用 10 秒头部超时，超出上限的连接在读取任何字节之前就被关闭。
 - 端口是独立监听面：证书轮换、防火墙与 CDN 规划都要单独考虑它，不要假设它和 443 的站点同一个入口。
 
 ## 6. 买家侧
