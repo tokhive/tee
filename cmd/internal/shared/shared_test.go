@@ -185,12 +185,13 @@ func TestDefaultPolicyCoversTheRealAPIs(t *testing.T) {
 		// Zhipu GLM, mainland and international: pay-as-you-go, the coding
 		// plan, and the Anthropic-compatible endpoint both share.
 		{"open.bigmodel.cn", "/api/paas/v4/chat/completions", "POST"},
-		{"open.bigmodel.cn", "/api/paas/v4/responses", "POST"},
+		{"open.bigmodel.cn", "/api/v1/responses", "POST"},
 		{"open.bigmodel.cn", "/api/coding/paas/v4/chat/completions", "POST"},
 		{"open.bigmodel.cn", "/api/anthropic/v1/messages", "POST"},
 		{"api.z.ai", "/api/paas/v4/chat/completions", "POST"},
 		{"api.z.ai", "/api/coding/paas/v4/chat/completions", "POST"},
 		{"api.z.ai", "/api/anthropic/v1/messages", "POST"},
+		{"api.z.ai", "/api/v1/responses", "POST"},
 		// Moonshot Kimi, mainland and international, and the Kimi Code
 		// subscription on both of its hosts.
 		{"api.moonshot.cn", "/v1/chat/completions", "POST"},
