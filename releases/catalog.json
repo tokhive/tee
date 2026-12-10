@@ -170,6 +170,23 @@
       "built_at": "2026-12-08T02:17:42Z",
       "release_url": "https://github.com/tokhive/tee/commit/fedd8dbbaf1fddc14d670cda8b219526f0405d44",
       "published_at": "2026-12-08T02:31:00Z"
+    },
+    {
+      "version": 1,
+      "application_id": "snp-app:6effc03e353e69c05b75f3208a9abec5b1f239e6120b13fdf15bf565f17e6ab9",
+      "bundle_sha256": "6effc03e353e69c05b75f3208a9abec5b1f239e6120b13fdf15bf565f17e6ab9",
+      "bundle_size_bytes": 30371840,
+      "app_binary_sha256": "e4e9a6a3d3b624645b9c581a9c98dd458fd4ee85d8fa64420186a8e1188a1501",
+      "policy_hash": "307dedc264e0eef4acb1f23d65dec602c6fc73da5a5d3eb5ddc59a1e0310f581",
+      "policy_file_sha256": "2e15e809a487a16c84084ac0596f27d1383a9b4d35e3657c6ed61d7b3e930201",
+      "ca_bundle_sha256": "61efbd6d3f829f71039c57b29dd37d15ac7f33c4ece861aaef8c7d7a519cd1d9",
+      "source_repository": "https://github.com/tokhive/tee",
+      "source_commit": "c61302dcb388b518a34a6da825212808db9ee6aa",
+      "source_dirty": false,
+      "bundle_kind": "tee",
+      "built_at": "2026-12-10T02:07:03Z",
+      "release_url": "https://github.com/tokhive/tee/commit/c61302dcb388b518a34a6da825212808db9ee6aa",
+      "published_at": "2026-12-10T02:20:01Z"
     }
   ],
   "deployment_events": [
@@ -280,6 +297,18 @@
       "application_id": "snp-app:0693969a3299fb459a8fdfcc7f82f5ae22145f5ef8fd05eb8013db6910c69d96",
       "action": "activate",
       "at": "2026-12-08T02:31:01Z"
+    },
+    {
+      "environment": "production",
+      "application_id": "snp-app:1e3e7a7ce37c45b19707b64eba855cc48262ce2c2844cd7a00ef09d26e9730e6",
+      "action": "deactivate",
+      "at": "2026-12-10T02:20:02Z"
+    },
+    {
+      "environment": "production",
+      "application_id": "snp-app:6effc03e353e69c05b75f3208a9abec5b1f239e6120b13fdf15bf565f17e6ab9",
+      "action": "activate",
+      "at": "2026-12-10T02:20:02Z"
     }
   ],
   "revocations": []
