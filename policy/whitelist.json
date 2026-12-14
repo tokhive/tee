@@ -5,7 +5,29 @@
     "api.openai.com",
     "api.anthropic.com",
     "chatgpt.com",
-    "api.wokey.ai"
+    "api.wokey.ai",
+    "cloudcode-pa.googleapis.com",
+    "daily-cloudcode-pa.googleapis.com",
+    "generativelanguage.googleapis.com",
+    "aiplatform.googleapis.com",
+    "us-central1-aiplatform.googleapis.com",
+    "us-east5-aiplatform.googleapis.com",
+    "europe-west1-aiplatform.googleapis.com",
+    "europe-west4-aiplatform.googleapis.com",
+    "asia-southeast1-aiplatform.googleapis.com",
+    "asia-northeast1-aiplatform.googleapis.com",
+    "api.x.ai",
+    "cli-chat-proxy.grok.com",
+    "api.meta.ai",
+    "open.bigmodel.cn",
+    "api.z.ai",
+    "api.moonshot.cn",
+    "api.moonshot.ai",
+    "api.kimi.com",
+    "api.kimi.ai",
+    "api.deepseek.com",
+    "api.minimaxi.com",
+    "api.minimax.io"
   ],
   "rules": [
     {
@@ -41,6 +63,115 @@
       "query_keys": ["client_version"]
     },
     {
+      "methods": ["POST"],
+      "path": "/v1internal:generateContent"
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1internal:streamGenerateContent",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1internal:countTokens"
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1beta/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1/publishers/google/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1beta1/publishers/google/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1/projects/{project}/locations/{location}/publishers/{publisher}/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1beta1/projects/{project}/locations/{location}/publishers/{publisher}/models/{model}",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1/projects/{project}/locations/{location}/endpoints/openapi",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/v1beta1/projects/{project}/locations/{location}/endpoints/openapi",
+      "allow_stream": true,
+      "query_keys": ["alt"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/chat/completions",
+      "allow_stream": true
+    },
+    {
+      "methods": ["POST"],
+      "path": "/responses",
+      "allow_stream": true
+    },
+    {
+      "methods": ["POST"],
+      "path": "/anthropic/v1/messages",
+      "allow_stream": true,
+      "query_keys": ["beta"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/api/anthropic/v1/messages",
+      "allow_stream": true,
+      "query_keys": ["beta"]
+    },
+    {
+      "methods": ["POST"],
+      "path": "/api/paas/v4/chat/completions",
+      "allow_stream": true
+    },
+    {
+      "methods": ["POST"],
+      "path": "/api/v1/responses",
+      "allow_stream": true
+    },
+    {
+      "methods": ["POST"],
+      "path": "/api/coding/paas/v4/chat/completions",
+      "allow_stream": true
+    },
+    {
+      "methods": ["POST"],
+      "path": "/coding/v1/chat/completions",
+      "allow_stream": true
+    },
+    {
+      "methods": ["POST"],
+      "path": "/coding/v1/responses",
+      "allow_stream": true
+    },
+    {
+      "methods": ["POST"],
+      "path": "/coding/v1/messages",
+      "allow_stream": true,
+      "query_keys": ["beta"]
+    },
+    {
       "methods": ["GET"],
       "path": "/v1/realtime",
       "allow_stream": true,
@@ -70,6 +201,9 @@
       "x-codex-window-id",
       "x-codex-parent-thread-id",
       "x-openai-subagent",
+      "x-codex-installation-id",
+      "x-codex-exclude",
+      "x-codex-exclude-stream-fields",
       "x-codex-routing-hint",
       "anthropic-version",
       "anthropic-beta",
@@ -92,7 +226,25 @@
       "x-client-app",
       "x-anthropic-additional-protection",
       "origin",
-      "sec-websocket-protocol"
+      "sec-websocket-protocol",
+      "x-xai-token-auth",
+      "x-grok-client-version",
+      "x-grok-client-identifier",
+      "x-authenticateresponse",
+      "x-grok-conv-id",
+      "x-msh-platform",
+      "x-msh-version",
+      "x-msh-device-name",
+      "x-msh-device-model",
+      "x-msh-device-id",
+      "x-client-id",
+      "x-meta-ai-gateway-session-id",
+      "x-tbh-session-id",
+      "x-tbh-thread-id",
+      "x-tbh-root-session-id",
+      "x-tbh-agent-role",
+      "x-tbh-contributor-mode",
+      "cache-control"
     ]
   }
 }
