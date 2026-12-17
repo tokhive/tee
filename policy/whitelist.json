@@ -64,6 +64,10 @@
     },
     {
       "methods": ["POST"],
+      "path": "/backend-api/codex/images/generations"
+    },
+    {
+      "methods": ["POST"],
       "path": "/v1internal:generateContent"
     },
     {

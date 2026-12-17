@@ -64,7 +64,8 @@ var defaultWhitelist []byte
 //
 // Rules are not tied to a host: each admits its path family on every host
 // above. They cover the OpenAI chat completions and Responses shapes, the
-// Anthropic Messages shape, the ChatGPT Codex endpoints, Google's Code Assist
+// Anthropic Messages shape, the ChatGPT Codex endpoints (Responses, the model
+// catalog and image generation), Google's Code Assist
 // and AI Studio generation, Vertex AI generation (a publisher model reached by
 // an express-mode API key, or under a project and location with a service
 // account's token, and the OpenAI-compatible endpoint there), the

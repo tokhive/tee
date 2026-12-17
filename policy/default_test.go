@@ -167,6 +167,53 @@ func TestDefaultWhitelistAdmitsTheCodexModelCatalog(t *testing.T) {
 	}
 }
 
+// TestDefaultWhitelistAdmitsCodexImageGeneration pins the image generation the
+// market sells on a ChatGPT subscription (tokhive/hive ADR 0060): a plain JSON
+// POST with the Codex headers, answered by one JSON object that carries the
+// picture inline. It is not a stream and takes no query.
+func TestDefaultWhitelistAdmitsCodexImageGeneration(t *testing.T) {
+	p, err := Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	now := time.Now()
+	spec := jobs.Spec{
+		Version:  jobs.VersionV1,
+		JobID:    make([]byte, jobs.JobIDLength),
+		Provider: "openai",
+		Method:   "POST",
+		Host:     "chatgpt.com:443",
+		Path:     "/backend-api/codex/images/generations",
+		Headers: map[string]string{
+			"content-type":       "application/json",
+			"accept":             "application/json",
+			"user-agent":         "codex_cli_rs/0.174.0",
+			"chatgpt-account-id": "account",
+			"originator":         "codex_cli_rs",
+			"version":            "0.174.0",
+		},
+		BodyHash:         bodyHash(`{"model":"gpt-image-2-codex","prompt":"a lighthouse"}`),
+		Nonce:            make([]byte, jobs.MinNonceLength),
+		ExpiresAt:        now.Unix() + 60,
+		MaxResponseBytes: 4 << 20,
+	}
+	if _, err := p.AuthorizeAt(spec, now); err != nil {
+		t.Fatalf("Codex image generation was refused: %v", err)
+	}
+	spec.Query = "n=1"
+	if _, err := p.AuthorizeAt(spec, now); err == nil {
+		t.Fatal("image generation was admitted with a query")
+	}
+	spec.Query, spec.Stream = "", true
+	if _, err := p.AuthorizeAt(spec, now); err == nil {
+		t.Fatal("image generation was admitted as a stream")
+	}
+	spec.Stream, spec.Method = false, "GET"
+	if _, err := p.AuthorizeAt(spec, now); err == nil {
+		t.Fatal("image generation was admitted on GET")
+	}
+}
+
 // TestDefaultWhitelistAdmitsCompressedBodiesAndTokenCounts pins two shapes the
 // market relies on. A compressed body: the TEE sends a job's body byte for
 // byte and the receipt hashes those bytes, so a body the Hub compressed needs
