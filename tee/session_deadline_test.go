@@ -122,6 +122,7 @@ func readSessionTerminal(t *testing.T, peer *websocket.Conn) ([]byte, []byte) {
 // Receipt refuses when the live signer is inside the margin, so the success of
 // this read is the property, and the KeyID pins it to the epoch that was cut.
 func TestSessionEndsBeforeTheSigningDeadline(t *testing.T) {
+	t.Parallel()
 	conn := newBlockingSessionConn([]byte("first-frame"))
 	cell := &atomic.Pointer[proof.Signer]{}
 	// Three seconds of leaf beyond the signing margin, less the handoff, leaves
@@ -175,6 +176,7 @@ func TestSessionEndsBeforeTheSigningDeadline(t *testing.T) {
 // have happened, and the assertions below would see a truncated receipt under
 // the opening key.
 func TestTheCutFollowsTheRotation(t *testing.T) {
+	t.Parallel()
 	conn := newBlockingSessionConn([]byte("first-frame"))
 	cell := &atomic.Pointer[proof.Signer]{}
 	opening := epochWithNitroLeaf(t, time.Now().Add(rootShared.SNPSigningMargin+3*time.Second))
