@@ -336,6 +336,7 @@ func livePolicy() envOption {
 // It runs on the wall clock like the session deadline tests: the deadline is a
 // real instant and a pinned one would never arrive.
 func TestExchangeCutWhenNoFresherEpochKeepsItBillable(t *testing.T) {
+	t.Parallel()
 	transport := &stallTransport{prefix: [][]byte{[]byte("event: a\n\n")}}
 	epoch := epochWithNitroLeaf(t, time.Now().Add(rootShared.SNPSigningMargin+3*time.Second))
 	env := newTestEnv(t,
@@ -376,6 +377,7 @@ func TestExchangeCutWhenNoFresherEpochKeepsItBillable(t *testing.T) {
 // firing. The exchange runs past its opening epoch's deadline and is signed by
 // the live key, complete rather than truncated.
 func TestExchangeCutFollowsTheRotation(t *testing.T) {
+	t.Parallel()
 	cell := &atomic.Pointer[proof.Signer]{}
 	opening := epochWithNitroLeaf(t, time.Now().Add(rootShared.SNPSigningMargin+3*time.Second))
 	cell.Store(proof.NewSigner(opening))
