@@ -223,10 +223,11 @@ func TestDefaultPolicyCoversTheRealAPIs(t *testing.T) {
 		}
 	}
 
-	// The bounds a market request must fit: 32 MiB each way, the request headers
-	// the market's Codex and Claude adapters send, and the Messages beta query.
-	if p.Limits.MaxBodyBytes != 32<<20 || p.Limits.MaxResponseBytes != 32<<20 {
-		t.Errorf("limits = body %d, response %d; want 32 MiB each", p.Limits.MaxBodyBytes, p.Limits.MaxResponseBytes)
+	// The bounds a market request must fit: a 50 MiB request (a 64 MiB Codex
+	// one, compressed) and a 32 MiB response, the request headers the market's
+	// Codex and Claude adapters send, and the Messages beta query.
+	if p.Limits.MaxBodyBytes != 50<<20 || p.Limits.MaxResponseBytes != 32<<20 {
+		t.Errorf("limits = body %d, response %d; want 50 MiB and 32 MiB", p.Limits.MaxBodyBytes, p.Limits.MaxResponseBytes)
 	}
 	for _, header := range []string{"content-type", "chatgpt-account-id", "originator", "session-id", "anthropic-version", "anthropic-beta", "x-claude-code-session-id", "x-stainless-helper-method",
 		// What the Codex client sends a subscription on every request.

@@ -100,6 +100,7 @@ func main() {
 	relayKey := flag.String("relay-key", rootShared.GetEnvOrDefault("TEE_RELAY_KEY", ""), "key to present to the Hub's TeeRelay endpoint (empty = the Hub requires none)")
 	maxConns := flag.Int("max-conns", rootShared.GetEnvIntOrDefault("TEE_MAX_CONNS", 0), "max resident provider connections per (provider, host) (0 = default 32)")
 	requestTimeout := flag.Duration("request-timeout", rootShared.GetEnvDurationOrDefault("TEE_REQUEST_TIMEOUT", 2*time.Minute), "bound on a single provider exchange, including streaming sessions (0 = no bound)")
+	requestMemory := flag.Int("request-memory-mib", rootShared.GetEnvIntOrDefault("TEE_REQUEST_MEMORY_MIB", 0), "MiB of request bodies held in memory at once; a request past it is refused with 503 (0 = default 1024)")
 	// Instrumentation. Every one of the three is env-driven like the rest, so
 	// the measured bundle is byte-identical whether a deployment profiles itself
 	// or not: turning it on costs a TEE restart, not a rebuild.
@@ -275,6 +276,11 @@ func main() {
 		log.Fatalf("open seqstore: %v", err)
 	}
 
+	bodyBudget, budgetBytes, err := requestBudget(*requestMemory)
+	if err != nil {
+		log.Fatalf("request memory: %v", err)
+	}
+
 	signer := proof.NewSigner(epoch)
 	signer.IncludeEvidence = *includeEvidence
 
@@ -295,6 +301,7 @@ func main() {
 		InboxKey:       inbox,
 		RequestTimeout: *requestTimeout,
 		Timing:         timing,
+		BodyBudget:     bodyBudget,
 	}
 	// svcRuntime holds the receipt signer, which is bound to the attested epoch
 	// key and is replaced whenever the platform rotates that key. The inbox key
@@ -418,6 +425,7 @@ func main() {
 	// line a typo in the launch would look exactly like the change never having
 	// been applied.
 	log.Printf("one provider exchange may run %s", *requestTimeout)
+	log.Printf("request bodies may hold %d MiB of memory at once", budgetBytes>>20)
 
 	if *serveMTLS {
 		log.Printf("tee (platform=%s, includeEvidence=%t, mtls) listening on https://%s",
@@ -461,6 +469,17 @@ func main() {
 		ErrorLog: log.New(newListenerLog(os.Stderr), "", log.LstdFlags),
 	}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// requestBudget builds the process's one request-body budget from its setting in
+// MiB, where 0 means the default, and returns its size in bytes with it.
+func requestBudget(mib int) (*tee.BodyBudget, int64, error) {
+	limit := int64(mib) << 20
+	if mib == 0 {
+		limit = tee.DefaultBodyBudget
+	}
+	budget, err := tee.NewBodyBudget(limit)
+	return budget, limit, err
 }
 
 // relayHeaders builds the headers the TEE presents when dialing the Hub's

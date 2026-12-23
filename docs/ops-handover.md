@@ -455,4 +455,5 @@ cd cloudtest/snp
 另外两条运行期约束：
 
 - `TEE_EVIDENCE` 必须为 true（默认值）。生产 Hub 没有按 hash 取证据的 fetcher，hash-only 的收据会被判 `invalid_evidence`。
+- TEE 同时持有的请求体默认不超过 1024 MiB（按 4 GiB 实例定），超出的大请求回 503 并带 `X-TokenHive-Busy`。换实例规格时用 `TOKENHIVE_TEE_REQUEST_MEMORY_MIB` 调整，最小 52，低于它 TEE 拒绝启动；改它不影响应用身份。启动日志里的 `request bodies may hold N MiB of memory at once` 是实际生效值。
 - Hub 的执行预算（15m）必须严格大于 TEE 的 `TEE_REQUEST_TIMEOUT`（14m）。TEE 先放弃留下 truncated 收据，Hub 仍可按已交付字节结算；Hub 先放弃就是一条字节已到买家、却什么都结算不了的连接。

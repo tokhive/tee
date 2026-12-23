@@ -127,6 +127,26 @@ TEE_PROFILE_ENV = "TOKENHIVE_TEE_INSTANCE_PROFILE"
 TEE_TIMING_ENV = "TOKENHIVE_TEE_TIMING"
 TEE_TIMING_LEVELS = ("off", "summary", "full")
 
+# How many MiB of request bodies the tee holds in memory at once, by env name
+# (TEE_REQUEST_MEMORY_MIB on the instance). Past it a large request is refused
+# with a marked 503 instead of taking the enclave down. Empty means the tee's
+# own default, 1024, which is sized for a 4 GiB instance. The minimum is one
+# request of the largest size the tee accepts; the tee refuses to start on less,
+# so a smaller value is stopped here.
+TEE_REQUEST_MEMORY_ENV = "TOKENHIVE_TEE_REQUEST_MEMORY_MIB"
+TEE_REQUEST_MEMORY_MIN = 52
+
+
+def request_memory_line(value: str) -> str:
+    """The user-data line for TEE_REQUEST_MEMORY_ENV, or "" for the default."""
+    value = value.strip()
+    if not value:
+        return ""
+    if not (value.isascii() and value.isdigit() and int(value) >= TEE_REQUEST_MEMORY_MIN):
+        sys.exit(f"{TEE_REQUEST_MEMORY_ENV}={value!r} is not a number of MiB from {TEE_REQUEST_MEMORY_MIN} up")
+    return f"TEE_REQUEST_MEMORY_MIB={int(value)}\n"
+
+
 # Where the tee's instrumentation endpoint listens on the instance. It is on
 # its own listener, outside the mTLS request plane, and read-only: what it
 # serves is stage timings keyed by job ID, with no payload and no credential
@@ -431,6 +451,7 @@ def main() -> None:
     if timing and timing not in TEE_TIMING_LEVELS:
         sys.exit(f"{TEE_TIMING_ENV}={timing!r} is not one of {', '.join(TEE_TIMING_LEVELS)}")
     timing_line = f"TEE_TIMING={timing}\n" if timing else ""
+    memory_line = request_memory_line(os.environ.get(TEE_REQUEST_MEMORY_ENV, ""))
     if single:
         relay_url = ""
         relay = ""
@@ -464,6 +485,7 @@ def main() -> None:
         f"TEE_METRICS_ADDR={TEE_METRICS_ADDR}\n"
         f"TEE_REQUEST_TIMEOUT={TEE_REQUEST_TIMEOUT}\n"
         f"{timing_line}"
+        f"{memory_line}"
     )
     if single:
         userdata += f"TOKENHIVE_RELAY_KEY={relay_key}\n"

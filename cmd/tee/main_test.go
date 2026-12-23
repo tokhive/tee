@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/tokhive/tee/tee"
 )
 
 // TestUpstreamTLSConfigAddsCARatherThanReplacing is the regression guard for the
@@ -167,4 +169,31 @@ func mintCA(t *testing.T, caCN, leafCN string) (testCA, *x509.Certificate) {
 		t.Fatal(err)
 	}
 	return testCA{pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), key: caKey}, leaf
+}
+
+// TestRequestBudgetSetting pins what TEE_REQUEST_MEMORY_MIB means, and that a
+// value too small for a single request stops the process at startup instead of
+// refusing large requests for as long as it runs.
+func TestRequestBudgetSetting(t *testing.T) {
+	for _, tc := range []struct {
+		mib  int
+		want int64
+	}{
+		{0, tee.DefaultBodyBudget},
+		{52, 52 << 20},
+		{2048, 2 << 30},
+		{51, 0},
+		{-1, 0},
+	} {
+		budget, bytes, err := requestBudget(tc.mib)
+		if tc.want == 0 {
+			if err == nil {
+				t.Errorf("%d MiB was accepted", tc.mib)
+			}
+			continue
+		}
+		if err != nil || budget == nil || bytes != tc.want {
+			t.Errorf("%d MiB: budget of %d bytes, err %v; want %d", tc.mib, bytes, err, tc.want)
+		}
+	}
 }

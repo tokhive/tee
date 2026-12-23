@@ -66,28 +66,36 @@ const (
 	// case loses the reason; they are deliberately distinct.
 	EventError = "error"
 
-	// EpochRetiredHeader marks the one 503 a TEE sends on purpose: the request
-	// arrived over a connection whose attested epoch a rotation has already
-	// replaced. It exists so a client can tell that refusal from any other 503
-	// and retry it — safely, because the listener answers it before the service
-	// allocates a sequence number, spends a credential, or reaches a provider,
-	// and before a single byte reaches an onChunk callback. Both halves of the
-	// interface meet it: the Hub's client for /v1/execute, and every agent
-	// fetching /v1/credential-key.
+	// EpochRetiredHeader marks one of the two 503s a TEE sends on purpose (the
+	// other carries BusyHeader): the request arrived over a connection whose
+	// attested epoch a rotation has already replaced. It exists so a client can
+	// tell that refusal from any other 503 and retry it — safely, because the
+	// listener answers it before the service allocates a sequence number, spends
+	// a credential, or reaches a provider, and before a single byte reaches an
+	// onChunk callback. Both halves of the interface meet it: the Hub's client
+	// for /v1/execute, and every agent fetching /v1/credential-key.
 	EpochRetiredHeader = "X-TokenHive-Epoch-Retired"
 
+	// BusyHeader marks the 503 a TEE sends when its request memory is taken (see
+	// BodyBudget and ErrBusy). It is a header of its own because the answer to it
+	// differs from the one to EpochRetiredHeader: a new connection reaches the
+	// same full TEE, so the caller has to wait rather than reconnect. The same
+	// job may be sent again, for the reason ErrBusy gives.
+	BusyHeader = "X-TokenHive-Busy"
+
 	// MaxExecuteBody bounds the canonical-CBOR ExecuteRequest the TEE will
-	// read. The shipped policy permits a 32 MiB request body; this outer cap
+	// read. The shipped policy permits a 50 MiB request body; this outer cap
 	// leaves room for the canonical JobSpec, headers and credential envelope
 	// without permitting an unbounded allocation before policy validation.
-	MaxExecuteBody = 34 << 20
+	MaxExecuteBody = 52 << 20
 
 	// executeReadTimeout bounds how long the TEE spends reading that body, so
 	// a peer that opens the stream and dribbles bytes cannot pin a connection.
 	// It is deliberately local to /v1/execute: /v1/session hijacks its socket
 	// into a WebSocket whose read deadline must stay clear for the session's
-	// whole life.
-	executeReadTimeout = 30 * time.Second
+	// whole life. For a body at MaxExecuteBody it asks for about 10 Mbit/s from
+	// the Hub.
+	executeReadTimeout = 45 * time.Second
 )
 
 // ErrEpochRetired is the refusal above as an error value, so a client can act
@@ -130,7 +138,7 @@ func (r ExecuteRequest) EncodeCanonical() ([]byte, error) { return canonical.Mar
 // The general way to check that an encoding is canonical is to decode it and
 // re-encode it (canonical.Unmarshal), which for this structure means copying
 // the request body out and then copying it back — two more copies of a payload
-// that may be 32 MiB, made before policy has decided whether the job runs at
+// that may be 50 MiB, made before policy has decided whether the job runs at
 // all. The body is the one field where that buys nothing: it is an opaque byte
 // string, and a byte string has exactly one canonical encoding, a shortest-form
 // length followed by the bytes. So the spec is checked by re-encoding, as
@@ -271,14 +279,41 @@ func ServeExecute(svc *Service, w http.ResponseWriter, r *http.Request) {
 	)
 	defer func() { svc.reportTiming(tm.Close(outcome, timingErr)) }()
 
-	// Bound the request twice before reading a byte: a read deadline so a peer
-	// that dribbles the body cannot pin the connection, and a size limit so a
-	// declared length cannot allocate unbounded memory. The read of one extra
-	// byte past the cap is what distinguishes "exactly at the cap" from "over
-	// it" without trusting Content-Length.
+	// Bound the request three times before reading a byte: a read deadline so a
+	// peer that dribbles the body cannot pin the connection, a size limit so a
+	// declared length cannot allocate unbounded memory, and the process-wide
+	// budget so that many bodies within that limit cannot either. The read of one
+	// extra byte past the cap is what distinguishes "exactly at the cap" from
+	// "over it" without trusting Content-Length.
+	//
+	// The deadline is set first and stays on for every refusal below: the body is
+	// still arriving, and net/http drains up to 256 KiB of it after this handler
+	// returns so the connection can be reused. Without the deadline that drain
+	// would be unbounded, and a peer that dribbles its body could pin the
+	// connection.
 	tm.Mark(StageRead)
 	control := http.NewResponseController(w)
 	_ = control.SetReadDeadline(time.Now().Add(executeReadTimeout))
+	tooLarge := func() {
+		timingErr = fmt.Errorf("request body exceeds the %d byte cap", MaxExecuteBody)
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+	}
+	// Before the budget: a request that can never be served must not be told to
+	// come back later.
+	if r.ContentLength > MaxExecuteBody {
+		tooLarge()
+		return
+	}
+	reservation, ok := svc.reserveBody(r.ContentLength)
+	if !ok {
+		timingErr = ErrBusy
+		w.Header().Set(BusyHeader, "1")
+		http.Error(w, ErrBusy.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	// The body is held until the exchange is over: the job aliases it, and the
+	// receipt states its length.
+	defer reservation.release()
 	raw, err := readBounded(r.Body, r.ContentLength, MaxExecuteBody)
 	if err != nil {
 		timingErr = err
@@ -286,15 +321,10 @@ func ServeExecute(svc *Service, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(raw) > MaxExecuteBody {
-		// The deadline stays on: bytes are still arriving, and net/http drains
-		// up to 256 KiB of them after this handler returns so the connection can
-		// be reused. Cleared here, that drain would be unbounded and a peer that
-		// dribbles an oversized chunked body could pin the connection — exactly
-		// what the deadline exists to prevent.
-		timingErr = fmt.Errorf("request body exceeds the %d byte cap", MaxExecuteBody)
-		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		tooLarge()
 		return
 	}
+	reservation.shrink(int64(len(raw)))
 	// The body is in hand and at EOF, so nothing is left for net/http to drain
 	// and the bound has done its work. It must not outlive the read: the
 	// deadline belongs to the same socket the streamed answer rides on, and
@@ -381,7 +411,7 @@ func ServeExecute(svc *Service, w http.ResponseWriter, r *http.Request) {
 // declared is the request's Content-Length, or negative when there is none. It
 // is used only to size the buffer, never to decide how much to read: a body
 // that announces its length is read into one allocation of that size instead of
-// a buffer that doubles its way up, which for a 32 MiB body is the difference
+// a buffer that doubles its way up, which for a 50 MiB body is the difference
 // between one allocation and a dozen discarded ones. The hint is clamped to the
 // cap, so a peer that lies about its length can reserve no more than a peer
 // that simply sent that much.
@@ -390,9 +420,10 @@ func readBounded(body io.Reader, declared int64, limit int) ([]byte, error) {
 	if declared <= 0 {
 		return io.ReadAll(limited)
 	}
-	// One spare byte so that a body of exactly the declared length reaches EOF
-	// without the buffer growing to find it.
-	buf := bytes.NewBuffer(make([]byte, 0, min(declared, int64(limit)+1)+1))
+	// ReadFrom wants bytes.MinRead free before every read, the one that finds EOF
+	// included. Without that much to spare the buffer would double there, and the
+	// request would hold twice the memory its body is counted as (BodyBudget).
+	buf := bytes.NewBuffer(make([]byte, 0, min(declared, int64(limit)+1)+bytes.MinRead))
 	if _, err := buf.ReadFrom(limited); err != nil {
 		return nil, err
 	}
