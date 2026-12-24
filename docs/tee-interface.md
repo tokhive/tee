@@ -166,6 +166,8 @@ API Key 继续走现有密封凭据链路：卖家 Agent 将 `Secret{Token: <API
 
 内置策略允许 `chatgpt.com:443` 上的 `POST /backend-api/codex/images/generations`，供 Hive 出售订阅账号的生图（tokhive/hive ADR 0060）。请求是普通 JSON（不压缩），例如 `{"model":"gpt-image-2-codex","prompt":...}`；上游一次性回一个 JSON 对象，图片以 `b64_json` 内联，约 700 KB。规则不允许流式响应，也不允许任何 query 参数；请求头沿用 `/backend-api/codex/responses` 已允许的 Codex 头（`content-type`、`accept`、`user-agent`、`chatgpt-account-id`、`originator`、`version`），未新增请求头。和其他规则一样，它按段前缀匹配，且对所有已允许的 host 生效。部署要求同 3.3：策略哈希随之改变，须先发 staging 再发 production（ADR 0001）。
 
+同样允许 `POST /backend-api/codex/images/edits`，供带参考图的生图（tokhive/hive ADR 0064）。请求体多一个 `images` 数组，每项是 `{"image_url":"data:..."}`，参考图以 base64 内联，因此请求可达数 MB；响应形状、请求头和限制与上一条相同。
+
 ---
 
 ## 4. `POST /v1/execute` 协议
