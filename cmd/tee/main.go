@@ -461,7 +461,8 @@ func main() {
 		// stay zero: /v1/session hijacks its connection into a long-lived
 		// WebSocket, and /v1/execute answers with an SSE stream, so neither
 		// endpoint has a bounded read or write window a deadline could safely
-		// describe. The execute body itself is bounded inside ServeExecute.
+		// describe. ServeExecute sets its own bounds: on reading the body, and on
+		// each frame it writes.
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// Same reason as the mTLS listener above: the console is the last channel

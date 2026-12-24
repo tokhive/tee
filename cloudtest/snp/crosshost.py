@@ -131,10 +131,11 @@ TEE_TIMING_LEVELS = ("off", "summary", "full")
 # (TEE_REQUEST_MEMORY_MIB on the instance). Past it a large request is refused
 # with a marked 503 instead of taking the enclave down. Empty means the tee's
 # own default, 1024, which is sized for a 4 GiB instance. The minimum is one
-# request of the largest size the tee accepts; the tee refuses to start on less,
-# so a smaller value is stopped here.
+# request of the largest size the tee accepts (52) beside the share it keeps for
+# small requests (64); the tee refuses to start on less, so a smaller value is
+# stopped here.
 TEE_REQUEST_MEMORY_ENV = "TOKENHIVE_TEE_REQUEST_MEMORY_MIB"
-TEE_REQUEST_MEMORY_MIN = 52
+TEE_REQUEST_MEMORY_MIN = 116
 
 
 def request_memory_line(value: str) -> str:

@@ -73,7 +73,7 @@ class ConfidentialLaunchProfileTest(unittest.TestCase):
 
 
 class RequestMemoryTest(unittest.TestCase):
-    """The tee refuses to start on a budget below one request, and an enclave
+    """The tee refuses to start on too small a budget, and an enclave
     that does not start says so only on its serial console, so a bad value has to
     stop the launch."""
 
@@ -81,11 +81,11 @@ class RequestMemoryTest(unittest.TestCase):
         self.assertEqual(crosshost.request_memory_line(" "), "")
 
     def test_a_usable_value_rides_into_the_user_data(self):
-        self.assertEqual(crosshost.request_memory_line("52"), "TEE_REQUEST_MEMORY_MIB=52\n")
+        self.assertEqual(crosshost.request_memory_line("116"), "TEE_REQUEST_MEMORY_MIB=116\n")
         self.assertEqual(crosshost.request_memory_line(" 2048 "), "TEE_REQUEST_MEMORY_MIB=2048\n")
 
     def test_an_unusable_value_stops_the_launch(self):
-        for value in ("51", "0", "-1", "1g", "1.5"):
+        for value in ("115", "0", "-1", "1g", "1.5"):
             with self.subTest(value), self.assertRaises(SystemExit):
                 crosshost.request_memory_line(value)
 

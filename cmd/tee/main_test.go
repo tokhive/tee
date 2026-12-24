@@ -180,9 +180,9 @@ func TestRequestBudgetSetting(t *testing.T) {
 		want int64
 	}{
 		{0, tee.DefaultBodyBudget},
-		{52, 52 << 20},
+		{116, 116 << 20},
 		{2048, 2 << 30},
-		{51, 0},
+		{115, 0},
 		{-1, 0},
 	} {
 		budget, bytes, err := requestBudget(tc.mib)

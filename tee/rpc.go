@@ -96,6 +96,13 @@ const (
 	// whole life. For a body at MaxExecuteBody it asks for about 10 Mbit/s from
 	// the Hub.
 	executeReadTimeout = 45 * time.Second
+
+	// executeWriteTimeout bounds how long one frame of the answer may wait for
+	// the caller to take it; see eventWriter. The Hub reads no faster than its
+	// buyer does, so this is also how long a buyer may stop reading once every
+	// buffer in between is full. It is long enough for a network to come back,
+	// and short beside the 14 minutes an exchange may run in production.
+	executeWriteTimeout = 2 * time.Minute
 )
 
 // ErrEpochRetired is the refusal above as an error value, so a client can act
@@ -347,41 +354,34 @@ func ServeExecute(svc *Service, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	out := &eventWriter{w: w, control: control, timeout: svc.writeTimeout}
 
 	onChunk := func(chunk []byte) error {
-		writeChunkFrame(w, chunk)
-		if flusher != nil {
-			flusher.Flush()
-		}
-		return nil
+		return out.send(func(w io.Writer) { writeChunkFrame(w, chunk) })
 	}
 	if tm != nil {
 		// Time the egress only when there is a record to put it in. The two
 		// clock readings are cheap, but they are paid per chunk of every
 		// response, and an uninstrumented TEE should not pay them for a number
 		// nobody asked for — the same rule every other mark follows.
+		send := onChunk
 		onChunk = func(chunk []byte) error {
 			at := time.Now()
-			writeChunkFrame(w, chunk)
-			if flusher != nil {
-				flusher.Flush()
-			}
+			err := send(chunk)
 			tm.AddEgress(time.Since(at))
-			return nil
+			return err
 		}
 	}
 	onStart := func(resp Response) {
-		writeStartFrame(w, resp)
-		if flusher != nil {
-			flusher.Flush()
-		}
+		// A failure here is not lost: the writer keeps it, and the first chunk
+		// reports it to the exchange.
+		_ = out.send(func(w io.Writer) { writeStartFrame(w, resp) })
 	}
 
 	res, err := svc.Execute(WithTimings(r.Context(), tm), req.Job(), onChunk, onStart)
 	if err != nil {
 		timingErr = err
-		writeEvent(w, flusher, EventError, err.Error())
+		writeEvent(out, EventError, err.Error())
 		return
 	}
 	tm.Mark(StageEmit)
@@ -390,15 +390,15 @@ func ServeExecute(svc *Service, w http.ResponseWriter, r *http.Request) {
 	// exchange did not finish. Nothing here is fatal to the stream — a receipt
 	// is the evidence whether or not a diagnostic rode ahead of it.
 	if res.Failure != nil {
-		writeFailureFrame(w, flusher, *res.Failure)
+		writeFailureFrame(out, *res.Failure)
 	}
 	enc, err := res.Receipt.EncodeCanonical()
 	if err != nil {
 		timingErr = err
-		writeEvent(w, flusher, EventError, "encode receipt: "+err.Error())
+		writeEvent(out, EventError, "encode receipt: "+err.Error())
 		return
 	}
-	writeEvent(w, flusher, EventReceipt, base64.StdEncoding.EncodeToString(enc))
+	writeEvent(out, EventReceipt, base64.StdEncoding.EncodeToString(enc))
 	// The record's outcome is the receipt's own completion state, read off the
 	// proof rather than decided again: a log line and the signed evidence of
 	// the same request cannot then disagree about whether it finished whole.
@@ -502,22 +502,66 @@ var chunkFramePool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 // the fallback exists only to keep a corrupt frame from taking the receipt
 // down with it. A Hub that cannot read the frame treats the exchange as
 // unclassified, which is exactly the state it was in before the frame existed.
-func writeFailureFrame(w http.ResponseWriter, flusher http.Flusher, failure Failure) {
+func writeFailureFrame(out *eventWriter, failure Failure) {
 	enc, err := json.Marshal(failure)
 	if err != nil {
 		enc = []byte(`{"class":"other"}`)
 	}
-	writeEvent(w, flusher, EventFailure, string(enc))
+	writeEvent(out, EventFailure, string(enc))
 }
 
 // writeEvent emits one SSE frame. Entries are flushed individually because the
 // whole point of the stream is that the caller sees chunks as they arrive —
 // a buffered stream would make TTFT unmeasurable and defeat the format.
-func writeEvent(w http.ResponseWriter, flusher http.Flusher, event, data string) {
-	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
-	if flusher != nil {
-		flusher.Flush()
+func writeEvent(out *eventWriter, event, data string) {
+	_ = out.send(func(w io.Writer) { fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data) })
+}
+
+// eventWriter puts the frames of one answer on the wire, each under a deadline
+// of its own.
+//
+// A caller that stops reading without closing its connection fills the socket's
+// buffers, and the next write then blocks for as long as the connection lives:
+// neither the exchange's timeout nor a cancelled context reaches a goroutine
+// inside a write. The exchange would never end, and with it neither would its
+// share of the BodyBudget. The deadline is per frame, so it bounds how long the
+// caller may take nothing at all and not how long an answer may run.
+//
+// net/http clears the deadline after the response, so it does not reach the next
+// request on the connection.
+type eventWriter struct {
+	w       io.Writer
+	control *http.ResponseController
+	timeout time.Duration
+	err     error
+}
+
+// send writes one frame and flushes it. After a failure nothing more is written:
+// the caller has lost its place in the stream, and every later frame would only
+// wait out the deadline again.
+func (e *eventWriter) send(frame func(io.Writer)) error {
+	if e.err != nil {
+		return e.err
 	}
+	// A writer that has no deadline or cannot flush is a test's recorder.
+	_ = e.control.SetWriteDeadline(time.Now().Add(e.timeout))
+	frame(e)
+	if e.err == nil {
+		if err := e.control.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			e.err = fmt.Errorf("write to the caller: %w", err)
+		}
+	}
+	return e.err
+}
+
+// Write is what a frame is written through. It keeps the first error, which the
+// frame functions have no use for.
+func (e *eventWriter) Write(p []byte) (int, error) {
+	n, err := e.w.Write(p)
+	if err != nil && e.err == nil {
+		e.err = fmt.Errorf("write to the caller: %w", err)
+	}
+	return n, err
 }
 
 // DecodeReceiptFrame parses the data line of an EventReceipt frame.

@@ -247,6 +247,7 @@ type Service struct {
 	inbox           *InboxKey
 	timing          *TimingConfig
 	bodyBudget      *BodyBudget
+	writeTimeout    time.Duration // executeWriteTimeout, except in tests
 }
 
 // NewService validates a configuration and returns a ready service.
@@ -292,6 +293,7 @@ func NewService(cfg Config) (*Service, error) {
 		inbox:           cfg.InboxKey,
 		timing:          timing,
 		bodyBudget:      cfg.BodyBudget,
+		writeTimeout:    executeWriteTimeout,
 	}, nil
 }
 

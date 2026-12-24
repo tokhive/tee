@@ -12,14 +12,23 @@ const (
 	// amount of memory (4 GiB on the instance in production) and every body stays
 	// in it for the whole exchange, so without a bound a few dozen large requests
 	// would end the process, and with it every buyer's request in flight. 1 GiB
-	// is 19 requests at MaxExecuteBody, and leaves the garbage collector room to
-	// let the heap grow to twice what is live.
+	// is 18 requests at MaxExecuteBody beside the small ones, and leaves the
+	// garbage collector room to let the heap grow to twice what is live.
 	DefaultBodyBudget = 1 << 30
 
-	// budgetFreeBody is the largest body that is served without being counted.
-	// Nearly every request is far below it, so a budget spent on large requests
-	// never refuses ordinary traffic.
-	budgetFreeBody = 1 << 20
+	// MinBodyBudget is the smallest budget a process may run with: one request of
+	// the largest size, beside the share that is kept for small ones.
+	MinBodyBudget = MaxExecuteBody + smallBodyShare
+
+	// smallBody is the largest body that may use smallBodyShare. Nearly every
+	// request is far below it.
+	smallBody = 1 << 20
+
+	// smallBodyShare is the part of every budget that larger bodies cannot take,
+	// so large requests alone never cause ordinary traffic to be refused. Small
+	// bodies are counted like any other and may also use the rest of the budget;
+	// it is only their sum that can refuse one.
+	smallBodyShare = 64 << 20
 )
 
 // ErrBusy is the refusal of a request whose body the TEE has no memory for at
@@ -38,17 +47,18 @@ var ErrBusy = errors.New("tee is holding as many request bytes as it may; retry 
 type BodyBudget struct {
 	limit int64
 
-	mu   sync.Mutex
-	used int64
+	mu    sync.Mutex
+	used  int64 // every body, large and small
+	large int64 // the bodies over smallBody alone
 }
 
 // NewBodyBudget returns a budget of limit bytes. A budget smaller than
-// MaxExecuteBody is refused: the largest request the TEE accepts could then
+// MinBodyBudget is refused: the largest request the TEE accepts could then
 // never be admitted, however idle the TEE was, and its sender would be told to
 // retry for ever.
 func NewBodyBudget(limit int64) (*BodyBudget, error) {
-	if limit < MaxExecuteBody {
-		return nil, fmt.Errorf("request body budget of %d bytes is below the %d bytes one request may take", limit, int64(MaxExecuteBody))
+	if limit < MinBodyBudget {
+		return nil, fmt.Errorf("request body budget of %d bytes is below the minimum of %d", limit, int64(MinBodyBudget))
 	}
 	return &BodyBudget{limit: limit}, nil
 }
@@ -61,18 +71,27 @@ func (b *BodyBudget) reserve(declared int64) (r *bodyReservation, ok bool) {
 	if declared < 0 {
 		declared = MaxExecuteBody
 	}
-	r = &bodyReservation{budget: b}
-	if b == nil || declared <= budgetFreeBody {
-		return r, true
+	if b == nil {
+		return &bodyReservation{}, true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if declared > b.limit-b.used {
 		return nil, false
 	}
-	b.used += declared
-	r.held = declared
-	return r, true
+	if declared > smallBody && declared > b.limit-smallBodyShare-b.large {
+		return nil, false
+	}
+	b.add(declared, 1)
+	return &bodyReservation{budget: b, held: declared}, true
+}
+
+// add counts a body of size bytes in, or out when sign is -1. b.mu is held.
+func (b *BodyBudget) add(size, sign int64) {
+	b.used += sign * size
+	if size > smallBody {
+		b.large += sign * size
+	}
 }
 
 // bodyReservation is one request's share of a BodyBudget. It belongs to the
@@ -85,23 +104,21 @@ type bodyReservation struct {
 // shrink gives back what a body turned out not to need once it was read. Only
 // a request without a Content-Length reserves more than it uses.
 func (r *bodyReservation) shrink(size int64) {
-	if size <= budgetFreeBody {
-		size = 0
-	}
 	if size < r.held {
-		r.giveBack(r.held - size)
+		r.resize(size)
 	}
 }
 
-// release ends the reservation.
-func (r *bodyReservation) release() { r.giveBack(r.held) }
+// release ends the reservation. Releasing twice gives back once.
+func (r *bodyReservation) release() { r.resize(0) }
 
-func (r *bodyReservation) giveBack(n int64) {
-	if n == 0 {
+func (r *bodyReservation) resize(size int64) {
+	if r.budget == nil {
 		return
 	}
 	r.budget.mu.Lock()
-	r.budget.used -= n
-	r.budget.mu.Unlock()
-	r.held -= n
+	defer r.budget.mu.Unlock()
+	r.budget.add(r.held, -1)
+	r.budget.add(size, 1)
+	r.held = size
 }

@@ -3,9 +3,11 @@ package tee
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -27,39 +29,35 @@ func (b *BodyBudget) inUse() int64 {
 }
 
 func TestNewBodyBudgetRefusesOneThatCannotHoldARequest(t *testing.T) {
-	if _, err := NewBodyBudget(MaxExecuteBody - 1); err == nil {
+	if _, err := NewBodyBudget(MinBodyBudget - 1); err == nil {
 		t.Fatal("a budget the largest request can never fit was accepted")
 	}
-	budget := newTestBudget(t, MaxExecuteBody)
+	budget := newTestBudget(t, MinBodyBudget)
+	for range smallBodyShare / smallBody {
+		if _, ok := budget.reserve(smallBody); !ok {
+			t.Fatal("an idle budget refused a small request")
+		}
+	}
 	if _, ok := budget.reserve(MaxExecuteBody); !ok {
-		t.Fatal("an idle budget refused the largest request")
+		t.Fatal("small requests within their share kept the largest request out")
 	}
 }
 
 func TestBodyBudgetReservations(t *testing.T) {
 	const mib = 1 << 20
-	budget := newTestBudget(t, 100*mib)
+	budget := newTestBudget(t, 100*mib+smallBodyShare)
 
 	first, ok := budget.reserve(60 * mib)
 	if !ok || budget.inUse() != 60*mib {
 		t.Fatalf("first reservation: ok=%v, used=%d", ok, budget.inUse())
 	}
 	if _, ok := budget.reserve(40*mib + 1); ok {
-		t.Fatal("a reservation past the limit was granted")
+		t.Fatal("a large body was let into the share of the small ones")
 	}
 	second, ok := budget.reserve(40 * mib)
 	if !ok {
-		t.Fatal("a reservation that exactly fills the budget was refused")
+		t.Fatal("a reservation that exactly fills the large bodies' part was refused")
 	}
-
-	// A full budget still serves small bodies, and does not count them.
-	small, ok := budget.reserve(budgetFreeBody)
-	if !ok || budget.inUse() != 100*mib {
-		t.Fatalf("small body on a full budget: ok=%v, used=%d", ok, budget.inUse())
-	}
-	small.shrink(budgetFreeBody)
-	small.release()
-
 	second.release()
 	second.release() // releasing twice must not give back twice
 	if budget.inUse() != 60*mib {
@@ -73,12 +71,13 @@ func TestBodyBudgetReservations(t *testing.T) {
 		t.Fatalf("unknown length: ok=%v, used=%d, want %d", ok, budget.inUse(), MaxExecuteBody)
 	}
 	unknown.shrink(5 * mib)
-	if budget.inUse() != 5*mib {
-		t.Fatalf("used = %d after reading 5 MiB", budget.inUse())
+	if budget.inUse() != 5*mib || budget.large != 5*mib {
+		t.Fatalf("used = %d, large = %d after reading 5 MiB", budget.inUse(), budget.large)
 	}
+	// One that turns out small stays counted, but as a small one.
 	unknown.shrink(10)
-	if budget.inUse() != 0 {
-		t.Fatalf("used = %d after a body too small to count", budget.inUse())
+	if budget.inUse() != 10 || budget.large != 0 {
+		t.Fatalf("used = %d, large = %d after a body of 10 bytes", budget.inUse(), budget.large)
 	}
 	unknown.release()
 	if budget.inUse() != 0 {
@@ -86,16 +85,48 @@ func TestBodyBudgetReservations(t *testing.T) {
 	}
 }
 
+// TestBodyBudgetBoundsSmallBodies pins both halves of how small bodies are
+// treated: large ones cannot keep them out, and yet their sum is bounded.
+func TestBodyBudgetBoundsSmallBodies(t *testing.T) {
+	budget := newTestBudget(t, MinBodyBudget)
+	large, ok := budget.reserve(MaxExecuteBody)
+	if !ok {
+		t.Fatal("an idle budget refused the largest request")
+	}
+	admit := func() (n int64) {
+		for {
+			if _, ok := budget.reserve(smallBody); !ok {
+				return n
+			}
+			n++
+		}
+	}
+	if n := admit(); n != smallBodyShare/smallBody {
+		t.Fatalf("%d small bodies fit beside large ones, want %d", n, smallBodyShare/smallBody)
+	}
+	// Room the large ones do not use is open to small ones, up to the limit.
+	large.release()
+	if n := admit(); n != MaxExecuteBody/smallBody {
+		t.Fatalf("%d more small bodies fit once the large one is gone, want %d", n, MaxExecuteBody/smallBody)
+	}
+	if budget.inUse() != MinBodyBudget {
+		t.Fatalf("used = %d, want the whole budget of %d", budget.inUse(), int64(MinBodyBudget))
+	}
+}
+
 func TestBodyBudgetIsSafeForConcurrentUse(t *testing.T) {
-	const size = 10 << 20
-	budget := newTestBudget(t, MaxExecuteBody)
+	budget := newTestBudget(t, MinBodyBudget)
 	var wg sync.WaitGroup
-	for range 32 {
+	for i := range 32 {
+		size := int64(10 << 20)
+		if i%2 == 0 {
+			size = smallBody
+		}
 		wg.Go(func() {
 			for range 200 {
 				if r, ok := budget.reserve(size); ok {
-					if used := budget.inUse(); used > MaxExecuteBody {
-						t.Errorf("used %d bytes of a %d byte budget", used, MaxExecuteBody)
+					if used := budget.inUse(); used > MinBodyBudget {
+						t.Errorf("used %d bytes of a %d byte budget", used, int64(MinBodyBudget))
 					}
 					r.release()
 				}
@@ -103,8 +134,8 @@ func TestBodyBudgetIsSafeForConcurrentUse(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if budget.inUse() != 0 {
-		t.Fatalf("used = %d at the end, want 0", budget.inUse())
+	if budget.inUse() != 0 || budget.large != 0 {
+		t.Fatalf("used = %d, large = %d at the end, want 0", budget.inUse(), budget.large)
 	}
 }
 
@@ -146,7 +177,7 @@ func (h *heldTransport) Do(ctx context.Context, _ Request, _ func([]byte) error,
 func TestServeExecuteRefusesWhatTheBudgetCannotHold(t *testing.T) {
 	for _, protocol := range []string{"HTTP/1.1", "HTTP/2.0"} {
 		t.Run(protocol, func(t *testing.T) {
-			budget := newTestBudget(t, MaxExecuteBody)
+			budget := newTestBudget(t, MinBodyBudget)
 			held := &heldTransport{entered: make(chan struct{}, 4), letGo: make(chan struct{})}
 			env := newTestEnv(t, func(c *Config) {
 				c.BodyBudget = budget
@@ -254,6 +285,108 @@ func TestServeExecuteRefusesWhatTheBudgetCannotHold(t *testing.T) {
 				t.Fatalf("malformed request without a length: %+v, want 400", got)
 			}
 			drained(0)
+		})
+	}
+}
+
+// floodTransport answers with more than any buffer between the TEE and its
+// caller holds, and records what stopped it.
+type floodTransport struct {
+	stopped chan error
+}
+
+func (f *floodTransport) Do(ctx context.Context, _ Request, onChunk func([]byte) error, onStart ...StartFunc) (Response, error) {
+	resp := Response{StatusCode: 200}
+	onStart[0](resp)
+	chunk := bytes.Repeat([]byte("y"), 64<<10)
+	for {
+		if err := onChunk(chunk); err != nil {
+			f.stopped <- err
+			return resp, err
+		}
+	}
+}
+
+// TestServeExecuteLetsGoOfACallerThatStopsReading covers the caller that keeps
+// its connection and reads nothing. The write it blocks is out of reach of any
+// context, so without a deadline of its own the exchange would hold its share of
+// the budget for as long as the connection lived. A caller that is only slow has
+// to be served to the end.
+func TestServeExecuteLetsGoOfACallerThatStopsReading(t *testing.T) {
+	for _, protocol := range []string{"HTTP/1.1", "HTTP/2.0"} {
+		t.Run(protocol, func(t *testing.T) {
+			const answer = 24 << 20
+			budget := newTestBudget(t, MinBodyBudget)
+			flood := &floodTransport{stopped: make(chan error, 1)}
+			env := newTestEnv(t, func(c *Config) {
+				c.BodyBudget = budget
+				c.Transport = flood
+				c.Policy.Limits.MaxBodyBytes = MaxExecuteBody
+				c.Policy.Limits.MaxResponseBytes = answer
+			})
+			env.service.writeTimeout = time.Second
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ServeExecute(env.service, w, r)
+			}))
+			server.EnableHTTP2 = protocol == "HTTP/2.0"
+			server.StartTLS()
+			defer server.Close()
+
+			post := func() *http.Response {
+				payload := bytes.Repeat([]byte("x"), 5<<20)
+				spec := env.spec(t, payload)
+				spec.MaxResponseBytes = answer
+				enc, err := ExecuteRequest{Spec: spec, Body: payload}.EncodeCanonical()
+				if err != nil {
+					t.Fatalf("encode: %v", err)
+				}
+				resp, err := server.Client().Post(server.URL, ExecuteContentType, bytes.NewReader(enc))
+				if err != nil {
+					t.Fatalf("post: %v", err)
+				}
+				if resp.Proto != protocol || resp.StatusCode != http.StatusOK {
+					t.Fatalf("answered %s over %s", resp.Status, resp.Proto)
+				}
+				return resp
+			}
+
+			// Reading in steps for longer than the deadline, never pausing for
+			// that long: the answer reaches its cap and the receipt arrives.
+			slow := post()
+			var tail []byte
+			for {
+				part := make([]byte, 4<<20)
+				n, err := io.ReadFull(slow.Body, part)
+				tail = append(tail, part[:n]...)
+				tail = tail[max(0, len(tail)-(64<<10)):]
+				if err != nil {
+					break
+				}
+				time.Sleep(300 * time.Millisecond)
+			}
+			slow.Body.Close()
+			if !bytes.Contains(tail, []byte("event: "+EventReceipt)) {
+				t.Fatal("a slow caller did not get the receipt")
+			}
+			if err := <-flood.stopped; !errors.Is(err, ErrResponseBodyTooLarge) {
+				t.Fatalf("a slow caller's exchange ended with %v, want the response cap", err)
+			}
+
+			stalled := post()
+			defer stalled.Body.Close()
+			select {
+			case err := <-flood.stopped:
+				if !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("the exchange ended with %v, want an expired write", err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("a caller that reads nothing still holds the exchange")
+			}
+			for deadline := time.Now().Add(5 * time.Second); budget.inUse() != 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("budget still holds %d bytes", budget.inUse())
+				}
+			}
 		})
 	}
 }

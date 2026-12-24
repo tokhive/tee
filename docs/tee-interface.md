@@ -232,7 +232,7 @@ data: {"class":"dial_failed","stage":"dial","cold":true}
 | `class` | 什么时候是这个值 | TEE 实际遇到的事 |
 | --- | --- | --- |
 | `request_timeout` | TEE 自己的 `Request.Timeout` 到期 | 不是上游停了，是 TEE 不等了 |
-| `caller_gone` | 向 Hub 写 chunk 失败，或交换的 context 被取消 | Hub 或买家不再接收 |
+| `caller_gone` | 向 Hub 写 chunk 失败（包括 Hub 连续 2 分钟不读），或交换的 context 被取消 | Hub 或买家不再接收 |
 | `response_too_large` | 触达作业的 `MaxResponseBytes` | Hub 自己设的上限 |
 | `dial_failed` | 到 Provider 的流没建立起来（隧道断、Agent 未接入、拨号超时） | 字节一个都没发出去 |
 | `tls_handshake_failed` | 到上游的 TLS 握手失败 | 上游证书，或本 enclave 的信任库 |
@@ -276,8 +276,8 @@ data: <原因文本（单行）>
 
 TEE 把整个请求读进内存，并一直持有到执行结束。为了不让少量大请求耗尽飞地内存，一个进程同时持有的请求体有总预算（默认 1024 MiB，`TEE_REQUEST_MEMORY_MIB` 可调）：
 
-- 读取之前按 `Content-Length` 预留，执行结束、失败或调用方断开时归还。没有 `Content-Length` 时先按 52 MiB 预留，读完后改为实际大小，所以调用方应始终带上长度。
-- 1 MiB 以内的请求不计入预算，预算占满时照常执行。
+- 读取之前按 `Content-Length` 预留，执行结束、失败或调用方断开时归还。调用方不断开、但连续 2 分钟不读响应时，TEE 会断开这条响应并归还，此时调用方拿不到回执。没有 `Content-Length` 时先按 52 MiB 预留，读完后改为实际大小，所以调用方应始终带上长度。
+- 所有请求都计入预算。其中 64 MiB 只留给 1 MiB 以内的请求，大请求占满其余部分时，小请求照常执行；只有小请求自己把剩下的预算也用完时，才会被拒绝。
 - 预留不下时回 503 并带 `X-TokenHive-Busy: 1`。此时没有读取作业、打开凭证、分配 ProviderSeq 或联系上游，**同一作业可以稍后重试**。换连接或换 Provider 都没有用，因为满的是 TEE 本身。
 - 它与 `X-TokenHive-Epoch-Retired: 1` 的 503 不同：后者换一条新连接立即重试即可。两个头都没有的 503 不能假定作业未执行。
 - 应答可能在请求体还没发完时到达，调用方要能处理提前应答。
@@ -620,7 +620,8 @@ hub -audit -provider openai-sim   # 只看一个 Provider
 | 请求体上限 | 50 MiB（`Policy.Limits.MaxBodyBytes`，按发往上游的字节算，压缩过的按压缩后算） |
 | 整个 CBOR 请求上限 | 52 MiB（`tee.MaxExecuteBody`） |
 | 读取请求的时限 | 45 秒 |
-| 在途请求体总预算 | 默认 1024 MiB（`TEE_REQUEST_MEMORY_MIB`），1 MiB 以内的请求不计 |
+| 在途请求体总预算 | 默认 1024 MiB（`TEE_REQUEST_MEMORY_MIB`，最小 116），其中 64 MiB 只留给 1 MiB 以内的请求 |
+| 调用方不读响应的时限 | 2 分钟（单次写出，不限制响应总时长） |
 | 响应上限 | `min(作业 MaxResponseBytes, Policy 限额)`，Policy 限额 32 MiB |
 | 会话空闲超时 | 5 分钟 |
 | 会话首帧读超时 | 30 秒 |
