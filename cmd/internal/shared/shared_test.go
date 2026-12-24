@@ -147,6 +147,8 @@ func TestDefaultPolicyCoversTheRealAPIs(t *testing.T) {
 		{"chatgpt.com", "/backend-api/codex/models", "GET"},
 		// Image generation on the subscription, which the market sells.
 		{"chatgpt.com", "/backend-api/codex/images/generations", "POST"},
+		// The same with reference pictures.
+		{"chatgpt.com", "/backend-api/codex/images/edits", "POST"},
 		// Anthropic's token count, under the /v1/messages rule.
 		{"api.anthropic.com", "/v1/messages/count_tokens", "POST"},
 		// The API reseller the market falls back to, on both shapes.

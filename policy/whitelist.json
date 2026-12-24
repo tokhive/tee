@@ -68,6 +68,10 @@
     },
     {
       "methods": ["POST"],
+      "path": "/backend-api/codex/images/edits"
+    },
+    {
+      "methods": ["POST"],
       "path": "/v1internal:generateContent"
     },
     {
