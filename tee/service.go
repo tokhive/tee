@@ -226,6 +226,12 @@ type Config struct {
 	// nothing, taking no clock readings and allocating no record — see
 	// timing.go for why that has to be a property rather than a promise.
 	Timing *TimingConfig
+
+	// BodyBudget, when non-nil, bounds the request bodies held in memory at
+	// once; see BodyBudget for why every service of a process has to share one.
+	// Nil means no bound, which a process serving real traffic should not run
+	// with.
+	BodyBudget *BodyBudget
 }
 
 // Service executes jobs inside the enclave. It is safe for concurrent use.
@@ -240,6 +246,8 @@ type Service struct {
 	submitterVerify func(ctx context.Context, spec jobs.Spec) error
 	inbox           *InboxKey
 	timing          *TimingConfig
+	bodyBudget      *BodyBudget
+	writeTimeout    time.Duration // executeWriteTimeout, except in tests
 }
 
 // NewService validates a configuration and returns a ready service.
@@ -284,7 +292,20 @@ func NewService(cfg Config) (*Service, error) {
 		submitterVerify: cfg.SubmitterVerifier,
 		inbox:           cfg.InboxKey,
 		timing:          timing,
+		bodyBudget:      cfg.BodyBudget,
+		writeTimeout:    executeWriteTimeout,
 	}, nil
+}
+
+// reserveBody takes the memory one /v1/execute body may occupy; see
+// BodyBudget.reserve. A nil receiver has no budget, for the reason newTimings
+// gives.
+func (s *Service) reserveBody(declared int64) (*bodyReservation, bool) {
+	var budget *BodyBudget
+	if s != nil {
+		budget = s.bodyBudget
+	}
+	return budget.reserve(declared)
 }
 
 // newTimings opens an instrumentation record for one request, or returns nil

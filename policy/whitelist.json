@@ -184,7 +184,7 @@
   ],
   "limits": {
     "max_response_bytes": 33554432,
-    "max_body_bytes": 33554432,
+    "max_body_bytes": 52428800,
     "allowed_headers": [
       "content-type",
       "content-encoding",

@@ -188,7 +188,10 @@ ExecuteRequest = {
 
 TEE 的校验顺序（与 `tee.Service.Execute` 一致）。**除第 1 步外**，任一步失败 → `event: error` 帧，**不签发回执、不消耗 ProviderSeq**：
 
-1. **HTTP 层**：解码 canonical CBOR。失败时 SSE 尚未开始，直接返回 **HTTP 400** 纯文本（`decode request: ...`），**不会出现 SSE `error` 帧**——调用方须把"非 200"也视为拒绝
+1. **HTTP 层**：SSE 尚未开始，拒绝直接以非 200 状态和纯文本返回，**不会出现 SSE `error` 帧**——调用方须把"非 200"也视为拒绝。依次检查：
+   - 整个 CBOR 请求超过 52 MiB（`tee.MaxExecuteBody`）→ **HTTP 413**
+   - 在途请求体的内存预算不足 → **HTTP 503**，带响应头 `X-TokenHive-Busy: 1`（`tee.BusyHeader`），见 4.4
+   - 解码 canonical CBOR 失败 → **HTTP 400**（`decode request: ...`）
 2. `SubmitterVerifier`（可选钩子，部署方未启用则跳过）——注意它**最先执行**，先于一切作业校验，而非在 Policy 之后
 3. `Spec.ValidateAt(now)`：结构 + 过期
 4. `Spec.MatchesBody(body)`：请求体与 BodyHash 不符则拒
@@ -229,7 +232,7 @@ data: {"class":"dial_failed","stage":"dial","cold":true}
 | `class` | 什么时候是这个值 | TEE 实际遇到的事 |
 | --- | --- | --- |
 | `request_timeout` | TEE 自己的 `Request.Timeout` 到期 | 不是上游停了，是 TEE 不等了 |
-| `caller_gone` | 向 Hub 写 chunk 失败，或交换的 context 被取消 | Hub 或买家不再接收 |
+| `caller_gone` | 向 Hub 写 chunk 失败（包括 Hub 连续 2 分钟不读），或交换的 context 被取消 | Hub 或买家不再接收 |
 | `response_too_large` | 触达作业的 `MaxResponseBytes` | Hub 自己设的上限 |
 | `dial_failed` | 到 Provider 的流没建立起来（隧道断、Agent 未接入、拨号超时） | 字节一个都没发出去 |
 | `tls_handshake_failed` | 到上游的 TLS 握手失败 | 上游证书，或本 enclave 的信任库 |
@@ -268,6 +271,16 @@ data: <原因文本（单行）>
 3. 解析 `receipt` 帧 → `SignedReceipt`；
 4. `proof.Verify(signed, opts)`（第 8 章）；
 5. `signed.Receipt.MatchesStream(chunks)`——校验回执的 StreamHash 覆盖的就是你收到的字节。**这一步不能省**：它是"Hub 交给用户的字节 == TEE 见证的字节"的唯一保证。
+
+### 4.4 内存不足时的 503
+
+TEE 把整个请求读进内存，并一直持有到执行结束。为了不让少量大请求耗尽飞地内存，一个进程同时持有的请求体有总预算（默认 1024 MiB，`TEE_REQUEST_MEMORY_MIB` 可调）：
+
+- 读取之前按 `Content-Length` 预留，执行结束、失败或调用方断开时归还。调用方不断开、但连续 2 分钟不读响应时，TEE 会断开这条响应并归还，此时调用方拿不到回执。没有 `Content-Length` 时先按 52 MiB 预留，读完后改为实际大小，所以调用方应始终带上长度。
+- 所有请求都计入预算。其中 64 MiB 只留给 1 MiB 以内的请求，大请求占满其余部分时，小请求照常执行；只有小请求自己把剩下的预算也用完时，才会被拒绝。
+- 预留不下时回 503 并带 `X-TokenHive-Busy: 1`。此时没有读取作业、打开凭证、分配 ProviderSeq 或联系上游，**同一作业可以稍后重试**。换连接或换 Provider 都没有用，因为满的是 TEE 本身。
+- 它与 `X-TokenHive-Epoch-Retired: 1` 的 503 不同：后者换一条新连接立即重试即可。两个头都没有的 503 不能假定作业未执行。
+- 应答可能在请求体还没发完时到达，调用方要能处理提前应答。
 
 ---
 
@@ -604,7 +617,12 @@ hub -audit -provider openai-sim   # 只看一个 Provider
 | Query 长度 | ≤ 4096（不含 `?`） |
 | Headers | ≤ 32 项 |
 | Provider 名 | `[a-z0-9_-]`，≤ 64 |
-| 响应上限 | `min(作业 MaxResponseBytes, Policy 限额)` |
+| 请求体上限 | 50 MiB（`Policy.Limits.MaxBodyBytes`，按发往上游的字节算，压缩过的按压缩后算） |
+| 整个 CBOR 请求上限 | 52 MiB（`tee.MaxExecuteBody`） |
+| 读取请求的时限 | 45 秒 |
+| 在途请求体总预算 | 默认 1024 MiB（`TEE_REQUEST_MEMORY_MIB`，最小 116），其中 64 MiB 只留给 1 MiB 以内的请求 |
+| 调用方不读响应的时限 | 2 分钟（单次写出，不限制响应总时长） |
+| 响应上限 | `min(作业 MaxResponseBytes, Policy 限额)`，Policy 限额 32 MiB |
 | 会话空闲超时 | 5 分钟 |
 | 会话首帧读超时 | 30 秒 |
 | 上游协议 | HTTP/1.1（ALPN 锁定），TLS ≥ 1.2 |
@@ -613,10 +631,12 @@ hub -audit -provider openai-sim   # 只看一个 Provider
 
 ## 14. 错误文本速查
 
-**通道说明**：下表各行分属不同通道——`decode request` 在 SSE 开始前以 **HTTP 400** 纯文本返回（见 4.1 第 1 步）；两个会话专有行经 WebSocket **Text 控制消息** `{"error": ...}` 返回（见本表后注）；末行"传输/上游失败"实际**签发回执**而非错误帧；其余各行是 `/v1/execute` 的 SSE `event: error` 帧 data（HTTP 200 下）。拒绝类错误一律**不签发回执、不消耗 ProviderSeq**；唯一例外是执行中内部故障（如 `sign receipt: ...`，SSE error 帧但序号已消耗），见 4.2 末注。
+**通道说明**：下表各行分属不同通道——前三行在 SSE 开始前以非 200 状态和纯文本返回（见 4.1 第 1 步）；两个会话专有行经 WebSocket **Text 控制消息** `{"error": ...}` 返回（见本表后注）；末行"传输/上游失败"实际**签发回执**而非错误帧；其余各行是 `/v1/execute` 的 SSE `event: error` 帧 data（HTTP 200 下）。拒绝类错误一律**不签发回执、不消耗 ProviderSeq**；唯一例外是执行中内部故障（如 `sign receipt: ...`，SSE error 帧但序号已消耗），见 4.2 末注。
 
 | 文本（前缀） | 含义 | 是否消耗 ProviderSeq |
 |---|---|---|
+| `request body too large` | 整个 CBOR 请求超过 52 MiB（**HTTP 413**，非 SSE） | 否 |
+| `tee is holding as many request bytes as it may; …` | 在途请求体的内存预算不足（**HTTP 503** + `X-TokenHive-Busy: 1`，非 SSE），可稍后重试同一作业 | 否 |
 | `decode request: …` | 请求体不是 canonical CBOR（**HTTP 400**，非 SSE） | 否 |
 | `unsupported job spec version: …` | Version ≠ 1 | 否 |
 | `invalid job ID / nonce / body hash / expiry / limit` | 结构校验失败 | 否 |

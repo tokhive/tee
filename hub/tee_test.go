@@ -363,6 +363,29 @@ func TestExecuteRetriesARetiredConnectionOnce(t *testing.T) {
 	}
 }
 
+// TestExecuteReportsABusyTEE pins that a TEE with no memory for the request is
+// told apart from every other refusal, and is not asked again at once: the TEE
+// is as full on a new connection as on this one, so when to retry is the
+// caller's decision.
+func TestExecuteReportsABusyTEE(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Header().Set(tee.BusyHeader, "1")
+		http.Error(w, tee.ErrBusy.Error(), http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	client := &HTTPTEE{URL: srv.URL, Client: srv.Client()}
+	_, err := client.Execute(context.Background(), testSpec(testProvider, "m"), nil, nil)
+	if !errors.Is(err, tee.ErrBusy) {
+		t.Fatalf("err = %v, want ErrBusy", err)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("TEE saw %d attempts, want 1", got)
+	}
+}
+
 // TestCredentialKeyRetriesTheConnectionARotationRetired covers the retry on the
 // other request a rotation can refuse, and the one whose failure a buyer never
 // sees: /v1/credential-key. A provider agent fetches its TEE inbox key through
