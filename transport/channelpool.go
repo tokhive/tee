@@ -46,6 +46,18 @@ type channel struct {
 // wroteNothing reports whether no bytes were written to the wire.
 func (ch *channel) wroteNothing() bool { return ch.wrote == 0 }
 
+// ended reports whether the connection is already known to be closed by the
+// other end. Only a relayed stream can say: the tunnel is told when its peer
+// closes, while a direct TCP socket finds out on its next read or write.
+func (ch *channel) ended() bool {
+	conn := ch.conn
+	if wrapped, ok := conn.(interface{ NetConn() net.Conn }); ok {
+		conn = wrapped.NetConn() // the stream under the TLS session
+	}
+	stream, ok := conn.(interface{ Ended() bool })
+	return ok && stream.Ended()
+}
+
 // fail tags an exchange failure with the stage it happened in, so the reason
 // survives all the way to the Hub (see tee.ClassifyFailure) instead of being
 // flattened into "the response did not finish".
@@ -54,7 +66,8 @@ func (ch *channel) fail(stage string, err error) error {
 }
 
 // channelPool is the resident-connection pool for one (provider, host). It
-// tracks how many connections are alive and reaps those idle past the window.
+// tracks how many connections are alive and reaps those idle past the window or
+// closed by the other end while idle.
 //
 // active counts every live connection (idle or checked out) and is the bound
 // the per-host cap enforces; a healthy connection keeps its slot while it is
@@ -120,6 +133,24 @@ func (p *channelPool) acquire(ctx context.Context) (ch *channel, dial bool, err 
 	}
 }
 
+// redial closes a connection that turned out to be dead and keeps its slot for
+// the new one the caller dials in its place, or frees the slot when the pool
+// has shut down and nothing more may be dialed. Going back through acquire
+// instead could hand out another idle connection as dead as the first:
+// connections pooled together go idle together, and the upstream closes them
+// together.
+func (p *channelPool) redial(ch *channel) error {
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		p.drop(ch)
+		return net.ErrClosed
+	}
+	_ = ch.conn.Close()
+	return nil
+}
+
 // releaseSlot frees a slot reserved by a connection that failed to dial.
 func (p *channelPool) releaseSlot() {
 	p.mu.Lock()
@@ -153,7 +184,8 @@ func (p *channelPool) drop(ch *channel) {
 	p.mu.Unlock()
 }
 
-// expireIdle closes idle connections past the idle window. It is the lock-taking
+// expireIdle closes idle connections past the idle window, and those the other
+// end has closed. It is the lock-taking
 // entry point for the manager's background sweeper.
 func (p *channelPool) expireIdle() {
 	p.mu.Lock()
@@ -161,14 +193,15 @@ func (p *channelPool) expireIdle() {
 	p.expireIdleLocked()
 }
 
-// expireIdleLocked closes idle connections past the idle window. Caller holds
-// p.mu.
+// expireIdleLocked closes idle connections past the idle window, and those the
+// other end has closed: an upstream's own idle window can be the shorter one
+// (Google closes at four minutes). Caller holds p.mu.
 func (p *channelPool) expireIdleLocked() {
 	now := time.Now()
 	kept := p.idle[:0]
 	closedAny := false
 	for _, ch := range p.idle {
-		if now.Sub(ch.lastUsed) > p.mgr.idleTimeout {
+		if now.Sub(ch.lastUsed) > p.mgr.idleTimeout || ch.ended() {
 			p.active--
 			_ = ch.conn.Close()
 			closedAny = true

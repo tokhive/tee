@@ -92,7 +92,7 @@ Relay（transport/relay.go）是 ChannelManager 的拨号器：持有与 Hub Tee
 
 ChannelConfig 的 egress 配置：RelayURL（经 Hub 中继，生产形态与本地仿真均如此）；不设 RelayURL 时 ChannelManager 直连 req.Host（仅用于嵌入式 transport 测试与同机模拟）。无论走隧道还是直连，TLS 都在 TEE 内终止，隔离性相同。
 
-**连接池与时间语义**。池以 (provider, host) 为键：空闲连接在 IdleTimeout 窗口（默认 5 分钟）内驻留复用，后台回收器按窗口一半的周期清扫过期连接（不依赖新请求驱动）；每键并发上限默认 32，超限的获取排队等空位（尊重 ctx 取消）。ALPN 锁 HTTP/1.1，一条连接同一时刻只承载一个在途请求；半开连接整体作废、绝不回池复用，零字节写入的失败重拨一次（未上线的字节不重复花费）。流式会话（OpenSession）不池化，由打开者独占使用后关闭。每条流的读写 deadline（SetDeadline/SetReadDeadline/SetWriteDeadline）以关闭该流强制执行、不影响兄弟流，代号计数器保证「清零 deadline」能作废已在途的旧回调，边界处完成的交换不会拿到一条随即被关的连接；会话握手期受 ctx deadline 约束，建立后解除，改由会话自身空闲看门狗管辖。
+**连接池与时间语义**。池以 (provider, host) 为键：空闲连接在 IdleTimeout 窗口（默认 5 分钟）内驻留复用，后台回收器按窗口一半的周期清扫过期连接（不依赖新请求驱动）；每键并发上限默认 32，超限的获取排队等空位（尊重 ctx 取消）。ALPN 锁 HTTP/1.1，一条连接同一时刻只承载一个在途请求；半开连接整体作废、绝不回池复用，零字节写入的失败重拨一次（未上线的字节不重复花费）。重拨一定新建连接，沿用坏连接的名额，不再取池里的另一条：一起入池的连接会一起空闲、一起被上游关闭（Google 约 4 分钟，短于默认窗口）。经中继的连接在空闲时被对端关闭，隧道会得到通知，这类连接在下次获取或清扫时直接剔除。流式会话（OpenSession）不池化，由打开者独占使用后关闭。每条流的读写 deadline（SetDeadline/SetReadDeadline/SetWriteDeadline）以关闭该流强制执行、不影响兄弟流，代号计数器保证「清零 deadline」能作废已在途的旧回调，边界处完成的交换不会拿到一条随即被关的连接；会话握手期受 ctx deadline 约束，建立后解除，改由会话自身空闲看门狗管辖。
 
 ---
 
