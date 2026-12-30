@@ -440,19 +440,17 @@ func reservedRequestHeader(name string) bool {
 // the TEE is the boundary that signs what it actually wrote, so it checks here
 // as well rather than trusting that every caller ran the same validation.
 func validRequestLine(req tee.Request) error {
-	if req.Method == "" || strings.ContainsAny(req.Method, " \t\r\n") {
+	if !isHTTPToken(req.Method) {
 		return fmt.Errorf("transport: invalid method %q", req.Method)
 	}
-	if req.Host == "" || strings.ContainsAny(req.Host, " \t\r\n") {
+	if req.Host == "" || strings.ContainsAny(req.Host, " \t") || hasForbiddenControl(req.Host) {
 		return fmt.Errorf("transport: invalid host %q", req.Host)
 	}
 	target := req.Path
 	if req.Query != "" {
 		target += "?" + req.Query
 	}
-	// A space inside the target would split the request line; CR or LF would
-	// end it, letting the rest become headers the receipt never described.
-	if strings.ContainsAny(target, " \t\r\n") {
+	if target == "" || strings.ContainsAny(target, " \t") || hasForbiddenControl(target) {
 		return fmt.Errorf("transport: invalid request target %q", target)
 	}
 	return nil
@@ -475,13 +473,36 @@ func validRequestHeaders(headers map[string]string) error {
 // but the TEE is the boundary that signs what it sent, so it validates here
 // rather than trusting an upstream invariant.
 func validHeaderField(name, value string) error {
-	if name == "" || strings.ContainsAny(name, " \t\r\n:") {
+	if !isHTTPToken(name) {
 		return fmt.Errorf("transport: invalid header name %q", name)
 	}
-	if strings.ContainsAny(value, "\r\n") {
+	if hasForbiddenControl(value) {
 		return fmt.Errorf("transport: invalid value for header %q", name)
 	}
 	return nil
+}
+
+func isHTTPToken(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if b >= 0x80 || b <= 0x20 || b == 0x7f || strings.ContainsRune("()<>@,;:\\\"/[]?={} ", rune(b)) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasForbiddenControl(value string) bool {
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if b < 0x20 && b != '\t' || b == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // readBuffers recycles the per-exchange read buffer. Every exchange needs one

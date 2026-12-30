@@ -205,6 +205,31 @@ func TestChannelRejectsHeaderInjection(t *testing.T) {
 	}
 }
 
+func TestChannelRejectsInvalidDirectRequestFields(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*tee.Request)
+	}{
+		{"empty target", func(r *tee.Request) { r.Path = "" }},
+		{"method control", func(r *tee.Request) { r.Method = "GE\x00T" }},
+		{"unicode header name", func(r *tee.Request) { r.Headers["X-☃"] = "ok" }},
+		{"vertical tab value", func(r *tee.Request) { r.Headers["X-Test"] = "a\v" }},
+		{"delete value", func(r *tee.Request) { r.Headers["X-Test"] = "a\x7f" }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			req := tee.Request{Method: "GET", Host: "example.com", Path: "/v1", Headers: map[string]string{"X-Test": "ok"}}
+			test.edit(&req)
+			if _, err := buildRequestHead(req); err == nil {
+				t.Fatal("buildRequestHead accepted invalid request")
+			}
+			if _, err := buildUpgradeBytes(req, "key"); err == nil {
+				t.Fatal("buildUpgradeBytes accepted invalid request")
+			}
+		})
+	}
+}
+
 // TestChannelReportsResponseStart pins the transport half of the start-frame
 // contract: the onStart callback fires exactly once, as soon as the response
 // headers are parsed and before the first body chunk, carrying the status and
