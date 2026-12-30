@@ -145,27 +145,103 @@ func TestDefaultPolicyCoversTheRealAPIs(t *testing.T) {
 		{"chatgpt.com", "/backend-api/codex/responses", "POST"},
 		// The Codex model catalog the market serves its buyers' Codex.
 		{"chatgpt.com", "/backend-api/codex/models", "GET"},
+		// Image generation on the subscription, which the market sells.
+		{"chatgpt.com", "/backend-api/codex/images/generations", "POST"},
+		// The same with reference pictures.
+		{"chatgpt.com", "/backend-api/codex/images/edits", "POST"},
 		// Anthropic's token count, under the /v1/messages rule.
 		{"api.anthropic.com", "/v1/messages/count_tokens", "POST"},
 		// The API reseller the market falls back to, on both shapes.
 		{"api.wokey.ai", "/v1/responses", "POST"},
 		{"api.wokey.ai", "/v1/messages", "POST"},
+		// A Google subscription (Gemini CLI OAuth) on the Code Assist API.
+		{"cloudcode-pa.googleapis.com", "/v1internal:generateContent", "POST"},
+		{"cloudcode-pa.googleapis.com", "/v1internal:streamGenerateContent", "POST"},
+		{"cloudcode-pa.googleapis.com", "/v1internal:countTokens", "POST"},
+		// Code Assist's daily environment, the fallback Antigravity uses.
+		{"daily-cloudcode-pa.googleapis.com", "/v1internal:streamGenerateContent", "POST"},
+		// An OAuth account without a project, on the AI Studio API: the model
+		// and the action share one segment.
+		{"generativelanguage.googleapis.com", "/v1beta/models/gemini-2.5-pro:generateContent", "POST"},
+		{"generativelanguage.googleapis.com", "/v1beta/models/gemini-2.5-pro:streamGenerateContent", "POST"},
+		{"generativelanguage.googleapis.com", "/v1beta/models/gemini-2.5-pro:countTokens", "POST"},
+		// Google Vertex AI: a Gemini model on an express-mode API key, a
+		// publisher model under a project and location (Gemini, or Claude as a
+		// partner model) on the global and regional hosts, and the
+		// OpenAI-compatible endpoint.
+		{"aiplatform.googleapis.com", "/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "POST"},
+		{"aiplatform.googleapis.com", "/v1/projects/p-123/locations/global/publishers/google/models/gemini-2.5-pro:generateContent", "POST"},
+		{"aiplatform.googleapis.com", "/v1/projects/p-123/locations/global/endpoints/openapi/chat/completions", "POST"},
+		{"us-central1-aiplatform.googleapis.com", "/v1/projects/p-123/locations/us-central1/publishers/google/models/gemini-2.5-pro:countTokens", "POST"},
+		{"us-east5-aiplatform.googleapis.com", "/v1/projects/p-123/locations/us-east5/publishers/anthropic/models/claude-sonnet-4-5:rawPredict", "POST"},
+		{"europe-west1-aiplatform.googleapis.com", "/v1beta1/projects/p-123/locations/europe-west1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "POST"},
+		{"europe-west4-aiplatform.googleapis.com", "/v1/projects/p-123/locations/europe-west4/publishers/google/models/gemini-2.5-pro:generateContent", "POST"},
+		{"asia-southeast1-aiplatform.googleapis.com", "/v1/projects/p-123/locations/asia-southeast1/publishers/anthropic/models/claude-sonnet-4-5:streamRawPredict", "POST"},
+		{"asia-northeast1-aiplatform.googleapis.com", "/v1/projects/p-123/locations/asia-northeast1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "POST"},
+		// xAI Grok: the API on every shape, and a SuperGrok subscription on the
+		// Grok CLI's chat proxy.
+		{"api.x.ai", "/v1/chat/completions", "POST"},
+		{"api.x.ai", "/v1/responses", "POST"},
+		{"api.x.ai", "/v1/messages", "POST"},
+		{"cli-chat-proxy.grok.com", "/v1/responses", "POST"},
+		// Meta Muse, on the Responses shape.
+		{"api.meta.ai", "/v1/responses", "POST"},
+		// Zhipu GLM, mainland and international: pay-as-you-go, the coding
+		// plan, and the Anthropic-compatible endpoint both share.
+		{"open.bigmodel.cn", "/api/paas/v4/chat/completions", "POST"},
+		{"open.bigmodel.cn", "/api/v1/responses", "POST"},
+		{"open.bigmodel.cn", "/api/coding/paas/v4/chat/completions", "POST"},
+		{"open.bigmodel.cn", "/api/anthropic/v1/messages", "POST"},
+		{"api.z.ai", "/api/paas/v4/chat/completions", "POST"},
+		{"api.z.ai", "/api/coding/paas/v4/chat/completions", "POST"},
+		{"api.z.ai", "/api/anthropic/v1/messages", "POST"},
+		{"api.z.ai", "/api/v1/responses", "POST"},
+		// Moonshot Kimi, mainland and international, and the Kimi Code
+		// subscription on both of its hosts.
+		{"api.moonshot.cn", "/v1/chat/completions", "POST"},
+		{"api.moonshot.cn", "/v1/responses", "POST"},
+		{"api.moonshot.cn", "/anthropic/v1/messages", "POST"},
+		{"api.moonshot.ai", "/v1/chat/completions", "POST"},
+		{"api.moonshot.ai", "/anthropic/v1/messages", "POST"},
+		{"api.kimi.com", "/coding/v1/chat/completions", "POST"},
+		{"api.kimi.com", "/coding/v1/responses", "POST"},
+		{"api.kimi.com", "/coding/v1/messages", "POST"},
+		{"api.kimi.com", "/coding/v1/messages/count_tokens", "POST"},
+		{"api.kimi.ai", "/coding/v1/messages", "POST"},
+		// DeepSeek, which serves its OpenAI shapes from the root as well as /v1.
+		{"api.deepseek.com", "/chat/completions", "POST"},
+		{"api.deepseek.com", "/v1/chat/completions", "POST"},
+		{"api.deepseek.com", "/responses", "POST"},
+		{"api.deepseek.com", "/anthropic/v1/messages", "POST"},
+		// MiniMax, mainland and international.
+		{"api.minimaxi.com", "/v1/chat/completions", "POST"},
+		{"api.minimaxi.com", "/v1/responses", "POST"},
+		{"api.minimaxi.com", "/anthropic/v1/messages", "POST"},
+		{"api.minimax.io", "/v1/chat/completions", "POST"},
+		{"api.minimax.io", "/anthropic/v1/messages", "POST"},
 	} {
 		if err := p.AllowsRoute(r.host, r.path, r.method); err != nil {
 			t.Errorf("%s %s%s not admitted by the default policy: %v", r.method, r.host, r.path, err)
 		}
 	}
 
-	// The bounds a market request must fit: 32 MiB each way, the request headers
-	// the market's Codex and Claude adapters send, and the Messages beta query.
-	if p.Limits.MaxBodyBytes != 32<<20 || p.Limits.MaxResponseBytes != 32<<20 {
-		t.Errorf("limits = body %d, response %d; want 32 MiB each", p.Limits.MaxBodyBytes, p.Limits.MaxResponseBytes)
+	// The bounds a market request must fit: a 50 MiB request (a 64 MiB Codex
+	// one, compressed) and a 32 MiB response, the request headers the market's
+	// Codex and Claude adapters send, and the Messages beta query.
+	if p.Limits.MaxBodyBytes != 50<<20 || p.Limits.MaxResponseBytes != 32<<20 {
+		t.Errorf("limits = body %d, response %d; want 50 MiB and 32 MiB", p.Limits.MaxBodyBytes, p.Limits.MaxResponseBytes)
 	}
 	for _, header := range []string{"content-type", "chatgpt-account-id", "originator", "session-id", "anthropic-version", "anthropic-beta", "x-claude-code-session-id", "x-stainless-helper-method",
 		// What the Codex client sends a subscription on every request.
-		"x-openai-internal-codex-responses-lite", "x-codex-beta-features", "x-codex-turn-state", "x-codex-turn-metadata", "x-codex-window-id", "x-codex-parent-thread-id", "x-openai-subagent", "x-codex-routing-hint",
+		"x-openai-internal-codex-responses-lite", "x-codex-beta-features", "x-codex-turn-state", "x-codex-turn-metadata", "x-codex-window-id", "x-codex-parent-thread-id", "x-openai-subagent", "x-codex-installation-id", "x-codex-exclude", "x-codex-exclude-stream-fields", "x-codex-routing-hint",
 		// A request body the market compressed.
-		"content-encoding"} {
+		"content-encoding",
+		// What the Grok CLI sends a SuperGrok subscription.
+		"x-xai-token-auth", "x-grok-client-version", "x-grok-client-identifier", "x-authenticateresponse", "x-grok-conv-id",
+		// What the Kimi Code client sends.
+		"x-msh-platform", "x-msh-version", "x-msh-device-name", "x-msh-device-model", "x-msh-device-id",
+		// What the Muse Code client sends.
+		"x-client-id", "x-meta-ai-gateway-session-id", "x-tbh-session-id", "x-tbh-thread-id", "x-tbh-root-session-id", "x-tbh-agent-role", "x-tbh-contributor-mode"} {
 		if !p.Limits.HeaderAllowed(header) {
 			t.Errorf("header %q is not allowed", header)
 		}
@@ -181,6 +257,31 @@ func TestDefaultPolicyCoversTheRealAPIs(t *testing.T) {
 	}
 	if !beta {
 		t.Error("the Messages rule does not admit the beta query")
+	}
+
+	// Both Google APIs stream over SSE, which they are asked for with ?alt=sse.
+	for _, path := range []string{"/v1internal:streamGenerateContent", "/v1beta/models/{model}"} {
+		sse := false
+		for _, rule := range p.Rules {
+			if rule.Path == path {
+				for _, key := range rule.QueryKeys {
+					sse = sse || (key == "alt" && rule.AllowStream)
+				}
+			}
+		}
+		if !sse {
+			t.Errorf("the %s rule does not admit a streamed ?alt=sse request", path)
+		}
+	}
+
+	// Only generation reaches Code Assist through the enclave. Onboarding,
+	// quota and settings calls are account management the Bee makes with its
+	// own token; matching is per segment, so the generation rules must not
+	// admit them.
+	for _, path := range []string{"/v1internal:loadCodeAssist", "/v1internal:onboardUser", "/v1internal:setUserSettings", "/v1internal:retrieveUserQuotaSummary"} {
+		if err := p.AllowsRoute("cloudcode-pa.googleapis.com", path, "POST"); err == nil {
+			t.Errorf("the default policy admitted Code Assist account management %s", path)
+		}
 	}
 
 	// A host the deployment does not reach is still refused, so admitting the

@@ -115,6 +115,26 @@ connection, proxy-authorization, te, upgrade
 
 原因：凭证注入、请求分帧、连接语义都归 TEE 管；这些头可被用来夹带第二个请求或泄露/篡改凭证。
 
+### 3.1.1 请求头怎么落到网线上
+
+TEE 自己写 HTTP/1.1 请求头，不经过标准库的 `http.Transport`。写法按目标主机分三种：
+
+- **Google 主机（`*.googleapis.com`）**：照 Go `net/http` 的写法，和 Antigravity CLI 抓包逐字节一致。
+  - 顺序：`Host`、`User-Agent`、`Content-Length`，其余头按规范名排序，最后是 `Accept-Encoding: gzip`。
+  - 头名写成规范形式（`Content-Type`）。`Host` 不带 `:443`。不发 `Connection`。
+  - 调用方没给 `User-Agent` 时写 `Go-http-client/1.1`；给了空值就不写。
+  - 没有请求体时，只有 POST、PUT、PATCH 带 `Content-Length: 0`。
+  - 上游回 `Content-Encoding: gzip` 时，TEE 先解压再交给 Hub。`MaxResponseBytes` 和回执的 `StreamHash` 都按解压后的字节算，和 Hub 收到的一致；`Content-Encoding`、`Content-Length` 不再出现在响应头里。
+- **chatgpt.com**：照 Codex（Rust reqwest）内置 `openai` provider 走 HTTPS 时的写法。Codex 0.174.0 的 HTTPS 抓包用的是关掉 WebSocket 的自定义 provider，头的顺序和抓包一致（只少了 `cookie`，TEE 没有）；内置 provider 多出的三项按 codex-rs 源码放：
+  - `version` 是内置 provider 唯一的固定头，provider 的头排在最前。
+  - `x-codex-routing-hint` 只在 ChatGPT 登录、内置 provider 时发，紧跟 `x-openai-internal-codex-responses-lite`。
+  - 同样条件下请求体用 zstd 压缩（`enable_request_compression` 默认开启），`content-encoding` 在压缩时加入，排在 Codex 设置的所有头之后。
+  - 头名全部小写。先按 Codex 加入的顺序写已知的头：`version`、`x-codex-exclude-stream-fields`、`x-codex-exclude`、`x-codex-beta-features`、`x-codex-turn-state`、`x-codex-window-id`、`x-codex-turn-metadata`、`x-codex-parent-thread-id`、`x-openai-subagent`、`x-openai-internal-codex-responses-lite`、`x-codex-routing-hint`、`x-codex-installation-id`、`x-client-request-id`、`session-id`、`thread-id`、`accept`、`content-type`、`authorization`、`chatgpt-account-id`、`originator`、`user-agent`、`content-encoding`。
+  - Codex 不发的头按名称排序，接在 `content-encoding` 后面。
+  - 最后是 `accept-encoding: zstd,gzip`、`host`（不带 `:443`）和 `content-length`。不发 `Connection`。没有请求体时，同样只有 POST、PUT、PATCH 带 `content-length: 0`。
+  - 上游回 `Content-Encoding: zstd` 或 `gzip` 时，TEE 解压后再交给 Hub，规则同上。zstd 解码最多占用 64 MiB 内存。
+- **其他主机**：`Host`、`Connection: keep-alive`、调用方的头和注入的凭证（顺序不固定，头名照作业里的写法）、`Content-Length`。不发 `Accept-Encoding`，上游自行压缩的响应原样转发。
+
 ### 3.2 关于"模型"
 
 TEE **不感知模型**：JobSpec 无模型字段，回执也不含模型。模型→价格的映射由 Hub 侧维护（卖家报价表），因此**回执不能证明"用了哪个模型"**，只能证明"发生了这次字节交换、多少字节、什么完成状态"。若你的业务需要价格审计，请在 Hub 侧留痕。
@@ -142,6 +162,12 @@ API Key 继续走现有密封凭据链路：卖家 Agent 将 `Secret{Token: <API
 
 官方协议参考：[鉴权与组织／项目请求头](https://developers.openai.com/api/reference/overview#authentication)、[模型列表](https://developers.openai.com/api/reference/resources/models/methods/list)。
 
+### 3.4 ChatGPT 订阅生图
+
+内置策略允许 `chatgpt.com:443` 上的 `POST /backend-api/codex/images/generations`，供 Hive 出售订阅账号的生图（tokhive/hive ADR 0060）。请求是普通 JSON（不压缩），例如 `{"model":"gpt-image-2-codex","prompt":...}`；上游一次性回一个 JSON 对象，图片以 `b64_json` 内联，约 700 KB。规则不允许流式响应，也不允许任何 query 参数；请求头沿用 `/backend-api/codex/responses` 已允许的 Codex 头（`content-type`、`accept`、`user-agent`、`chatgpt-account-id`、`originator`、`version`），未新增请求头。和其他规则一样，它按段前缀匹配，且对所有已允许的 host 生效。部署要求同 3.3：策略哈希随之改变，须先发 staging 再发 production（ADR 0001）。
+
+同样允许 `POST /backend-api/codex/images/edits`，供带参考图的生图（tokhive/hive ADR 0064）。请求体多一个 `images` 数组，每项是 `{"image_url":"data:..."}`，参考图以 base64 内联，因此请求可达数 MB；响应形状、请求头和限制与上一条相同。
+
 ---
 
 ## 4. `POST /v1/execute` 协议
@@ -164,7 +190,10 @@ ExecuteRequest = {
 
 TEE 的校验顺序（与 `tee.Service.Execute` 一致）。**除第 1 步外**，任一步失败 → `event: error` 帧，**不签发回执、不消耗 ProviderSeq**：
 
-1. **HTTP 层**：解码 canonical CBOR。失败时 SSE 尚未开始，直接返回 **HTTP 400** 纯文本（`decode request: ...`），**不会出现 SSE `error` 帧**——调用方须把"非 200"也视为拒绝
+1. **HTTP 层**：SSE 尚未开始，拒绝直接以非 200 状态和纯文本返回，**不会出现 SSE `error` 帧**——调用方须把"非 200"也视为拒绝。依次检查：
+   - 整个 CBOR 请求超过 52 MiB（`tee.MaxExecuteBody`）→ **HTTP 413**
+   - 在途请求体的内存预算不足 → **HTTP 503**，带响应头 `X-TokenHive-Busy: 1`（`tee.BusyHeader`），见 4.4
+   - 解码 canonical CBOR 失败 → **HTTP 400**（`decode request: ...`）
 2. `SubmitterVerifier`（可选钩子，部署方未启用则跳过）——注意它**最先执行**，先于一切作业校验，而非在 Policy 之后
 3. `Spec.ValidateAt(now)`：结构 + 过期
 4. `Spec.MatchesBody(body)`：请求体与 BodyHash 不符则拒
@@ -205,7 +234,7 @@ data: {"class":"dial_failed","stage":"dial","cold":true}
 | `class` | 什么时候是这个值 | TEE 实际遇到的事 |
 | --- | --- | --- |
 | `request_timeout` | TEE 自己的 `Request.Timeout` 到期 | 不是上游停了，是 TEE 不等了 |
-| `caller_gone` | 向 Hub 写 chunk 失败，或交换的 context 被取消 | Hub 或买家不再接收 |
+| `caller_gone` | 向 Hub 写 chunk 失败（包括 Hub 连续 2 分钟不读），或交换的 context 被取消 | Hub 或买家不再接收 |
 | `response_too_large` | 触达作业的 `MaxResponseBytes` | Hub 自己设的上限 |
 | `dial_failed` | 到 Provider 的流没建立起来（隧道断、Agent 未接入、拨号超时） | 字节一个都没发出去 |
 | `tls_handshake_failed` | 到上游的 TLS 握手失败 | 上游证书，或本 enclave 的信任库 |
@@ -244,6 +273,16 @@ data: <原因文本（单行）>
 3. 解析 `receipt` 帧 → `SignedReceipt`；
 4. `proof.Verify(signed, opts)`（第 8 章）；
 5. `signed.Receipt.MatchesStream(chunks)`——校验回执的 StreamHash 覆盖的就是你收到的字节。**这一步不能省**：它是"Hub 交给用户的字节 == TEE 见证的字节"的唯一保证。
+
+### 4.4 内存不足时的 503
+
+TEE 把整个请求读进内存，并一直持有到执行结束。为了不让少量大请求耗尽飞地内存，一个进程同时持有的请求体有总预算（默认 1024 MiB，`TEE_REQUEST_MEMORY_MIB` 可调）：
+
+- 读取之前按 `Content-Length` 预留，执行结束、失败或调用方断开时归还。调用方不断开、但连续 2 分钟不读响应时，TEE 会断开这条响应并归还，此时调用方拿不到回执。没有 `Content-Length` 时先按 52 MiB 预留，读完后改为实际大小，所以调用方应始终带上长度。
+- 所有请求都计入预算。其中 64 MiB 只留给 1 MiB 以内的请求，大请求占满其余部分时，小请求照常执行；只有小请求自己把剩下的预算也用完时，才会被拒绝。
+- 预留不下时回 503 并带 `X-TokenHive-Busy: 1`。此时没有读取作业、打开凭证、分配 ProviderSeq 或联系上游，**同一作业可以稍后重试**。换连接或换 Provider 都没有用，因为满的是 TEE 本身。
+- 它与 `X-TokenHive-Epoch-Retired: 1` 的 503 不同：后者换一条新连接立即重试即可。两个头都没有的 503 不能假定作业未执行。
+- 应答可能在请求体还没发完时到达，调用方要能处理提前应答。
 
 ---
 
@@ -580,7 +619,12 @@ hub -audit -provider openai-sim   # 只看一个 Provider
 | Query 长度 | ≤ 4096（不含 `?`） |
 | Headers | ≤ 32 项 |
 | Provider 名 | `[a-z0-9_-]`，≤ 64 |
-| 响应上限 | `min(作业 MaxResponseBytes, Policy 限额)` |
+| 请求体上限 | 50 MiB（`Policy.Limits.MaxBodyBytes`，按发往上游的字节算，压缩过的按压缩后算） |
+| 整个 CBOR 请求上限 | 52 MiB（`tee.MaxExecuteBody`） |
+| 读取请求的时限 | 45 秒 |
+| 在途请求体总预算 | 默认 1024 MiB（`TEE_REQUEST_MEMORY_MIB`，最小 116），其中 64 MiB 只留给 1 MiB 以内的请求 |
+| 调用方不读响应的时限 | 2 分钟（单次写出，不限制响应总时长） |
+| 响应上限 | `min(作业 MaxResponseBytes, Policy 限额)`，Policy 限额 32 MiB |
 | 会话空闲超时 | 5 分钟 |
 | 会话首帧读超时 | 30 秒 |
 | 上游协议 | HTTP/1.1（ALPN 锁定），TLS ≥ 1.2 |
@@ -589,10 +633,12 @@ hub -audit -provider openai-sim   # 只看一个 Provider
 
 ## 14. 错误文本速查
 
-**通道说明**：下表各行分属不同通道——`decode request` 在 SSE 开始前以 **HTTP 400** 纯文本返回（见 4.1 第 1 步）；两个会话专有行经 WebSocket **Text 控制消息** `{"error": ...}` 返回（见本表后注）；末行"传输/上游失败"实际**签发回执**而非错误帧；其余各行是 `/v1/execute` 的 SSE `event: error` 帧 data（HTTP 200 下）。拒绝类错误一律**不签发回执、不消耗 ProviderSeq**；唯一例外是执行中内部故障（如 `sign receipt: ...`，SSE error 帧但序号已消耗），见 4.2 末注。
+**通道说明**：下表各行分属不同通道——前三行在 SSE 开始前以非 200 状态和纯文本返回（见 4.1 第 1 步）；两个会话专有行经 WebSocket **Text 控制消息** `{"error": ...}` 返回（见本表后注）；末行"传输/上游失败"实际**签发回执**而非错误帧；其余各行是 `/v1/execute` 的 SSE `event: error` 帧 data（HTTP 200 下）。拒绝类错误一律**不签发回执、不消耗 ProviderSeq**；唯一例外是执行中内部故障（如 `sign receipt: ...`，SSE error 帧但序号已消耗），见 4.2 末注。
 
 | 文本（前缀） | 含义 | 是否消耗 ProviderSeq |
 |---|---|---|
+| `request body too large` | 整个 CBOR 请求超过 52 MiB（**HTTP 413**，非 SSE） | 否 |
+| `tee is holding as many request bytes as it may; …` | 在途请求体的内存预算不足（**HTTP 503** + `X-TokenHive-Busy: 1`，非 SSE），可稍后重试同一作业 | 否 |
 | `decode request: …` | 请求体不是 canonical CBOR（**HTTP 400**，非 SSE） | 否 |
 | `unsupported job spec version: …` | Version ≠ 1 | 否 |
 | `invalid job ID / nonce / body hash / expiry / limit` | 结构校验失败 | 否 |

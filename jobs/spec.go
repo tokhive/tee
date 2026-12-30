@@ -205,6 +205,9 @@ func (s Spec) Validate() error {
 	if len(s.Query) > MaxQueryLength {
 		return fmt.Errorf("%w: length %d exceeds %d", ErrInvalidQuery, len(s.Query), MaxQueryLength)
 	}
+	if strings.ContainsAny(s.Query, " \t\r\n") {
+		return fmt.Errorf("%w: contains whitespace or line breaks", ErrInvalidQuery)
+	}
 	if err := validateHeaders(s.Headers); err != nil {
 		return err
 	}

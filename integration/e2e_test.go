@@ -3,6 +3,8 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net/http"
@@ -107,7 +109,7 @@ func policyFor(host string) policy.Policy {
 		}},
 		Limits: policy.Limits{
 			MaxResponseBytes: 1 << 20,
-			MaxBodyBytes:     1 << 16,
+			MaxBodyBytes:     50 << 20,
 			AllowedHeaders:   []string{"content-type"},
 		},
 		IssuedAt:  now.Unix() - 3600,
@@ -408,5 +410,45 @@ func TestEndToEndMidStreamDisconnect(t *testing.T) {
 	}
 	if !result.Receipt.Receipt.MatchesStream(relayed) {
 		t.Fatal("receipt does not cover the partial transcript")
+	}
+}
+
+// TestEndToEndLargestRequest sends the largest body the shipped policy admits
+// through every real layer. The tunnel splits it into frames and paces them
+// with its flow-control window, so a limit raised at the TEE's door is only
+// real if the path behind it carries that much and delivers it unchanged.
+func TestEndToEndLargestRequest(t *testing.T) {
+	var got atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hash := sha256.New()
+		if _, err := io.Copy(hash, r.Body); err != nil {
+			t.Errorf("mock provider read body: %v", err)
+		}
+		got.Store([32]byte(hash.Sum(nil)))
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	target := strings.TrimPrefix(srv.URL, "http://")
+
+	service, cred := e2eStack(t, target, srv)
+	spec, _ := localChatCompletion(t, target)
+	spec.Credential = cred
+	body := make([]byte, 50<<20)
+	_, _ = rand.Read(body)
+	hash := jobs.HashBody(body)
+	spec.BodyHash = hash[:]
+
+	result, err := executeEventually(t, service, spec, body, nil)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if result.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", result.StatusCode)
+	}
+	if got.Load() != sha256.Sum256(body) {
+		t.Error("the provider received other bytes than were sent")
+	}
+	if n := result.Receipt.Receipt.RequestBytes; n != uint64(len(body)) {
+		t.Errorf("receipt states %d request bytes, want %d", n, len(body))
 	}
 }

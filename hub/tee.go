@@ -241,6 +241,9 @@ func (t *HTTPTEE) execute(ctx context.Context, enc []byte, freshConnection bool,
 		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get(tee.EpochRetiredHeader) != "" {
 			return Result{}, fmt.Errorf("%w: %s", tee.ErrEpochRetired, message)
 		}
+		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get(tee.BusyHeader) != "" {
+			return Result{}, tee.ErrBusy
+		}
 		return Result{}, fmt.Errorf("tee http %d: %s", resp.StatusCode, message)
 	}
 	return readSSE(resp.Body, onChunk, onStart...)

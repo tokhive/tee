@@ -167,6 +167,61 @@ func TestDefaultWhitelistAdmitsTheCodexModelCatalog(t *testing.T) {
 	}
 }
 
+// TestDefaultWhitelistAdmitsCodexImageGeneration pins the image generation the
+// market sells on a ChatGPT subscription (tokhive/hive ADR 0060): a plain JSON
+// POST with the Codex headers, answered by one JSON object that carries the
+// picture inline. An edit is the same with reference pictures in the body
+// (ADR 0064). Neither is a stream and neither takes a query.
+func TestDefaultWhitelistAdmitsCodexImageGeneration(t *testing.T) {
+	p, err := Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	now := time.Now()
+	for path, body := range map[string]string{
+		"/backend-api/codex/images/generations": `{"model":"gpt-image-2-codex","prompt":"a lighthouse"}`,
+		"/backend-api/codex/images/edits":       `{"images":[{"image_url":"data:image/png;base64,iVBORw0KGgo="}],"model":"gpt-image-2-codex","prompt":"make it blue"}`,
+	} {
+		t.Run(path, func(t *testing.T) {
+			spec := jobs.Spec{
+				Version:  jobs.VersionV1,
+				JobID:    make([]byte, jobs.JobIDLength),
+				Provider: "openai",
+				Method:   "POST",
+				Host:     "chatgpt.com:443",
+				Path:     path,
+				Headers: map[string]string{
+					"content-type":       "application/json",
+					"accept":             "application/json",
+					"user-agent":         "codex_cli_rs/0.174.0",
+					"chatgpt-account-id": "account",
+					"originator":         "codex_cli_rs",
+					"version":            "0.174.0",
+				},
+				BodyHash:         bodyHash(body),
+				Nonce:            make([]byte, jobs.MinNonceLength),
+				ExpiresAt:        now.Unix() + 60,
+				MaxResponseBytes: 4 << 20,
+			}
+			if _, err := p.AuthorizeAt(spec, now); err != nil {
+				t.Fatalf("Codex image generation was refused: %v", err)
+			}
+			spec.Query = "n=1"
+			if _, err := p.AuthorizeAt(spec, now); err == nil {
+				t.Fatal("image generation was admitted with a query")
+			}
+			spec.Query, spec.Stream = "", true
+			if _, err := p.AuthorizeAt(spec, now); err == nil {
+				t.Fatal("image generation was admitted as a stream")
+			}
+			spec.Stream, spec.Method = false, "GET"
+			if _, err := p.AuthorizeAt(spec, now); err == nil {
+				t.Fatal("image generation was admitted on GET")
+			}
+		})
+	}
+}
+
 // TestDefaultWhitelistAdmitsCompressedBodiesAndTokenCounts pins two shapes the
 // market relies on. A compressed body: the TEE sends a job's body byte for
 // byte and the receipt hashes those bytes, so a body the Hub compressed needs
@@ -196,5 +251,49 @@ func TestDefaultWhitelistAdmitsCompressedBodiesAndTokenCounts(t *testing.T) {
 	count.Stream = false
 	if _, err := p.AuthorizeAt(count, now); err != nil {
 		t.Fatalf("Anthropic count_tokens was refused: %v", err)
+	}
+}
+
+// TestDefaultWhitelistAdmitsVertexAI pins Google Vertex AI's generation shapes:
+// a Gemini model reached by an express-mode API key on the global host, a
+// publisher model (Gemini or a partner's, such as Claude) under a project and
+// location with a service account's token, and the OpenAI-compatible endpoint
+// there. The credential travels in a header the enclave injects, never in the
+// query: a key in ?key= would reach the upstream's logs and is refused.
+func TestDefaultWhitelistAdmitsVertexAI(t *testing.T) {
+	p, err := Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	now := time.Now()
+	spec := func(host, path, query string) jobs.Spec {
+		return jobs.Spec{
+			Version: jobs.VersionV1, JobID: make([]byte, jobs.JobIDLength), Provider: "provider",
+			Method: "POST", Host: host, Path: path, Query: query, Headers: map[string]string{"content-type": "application/json"},
+			BodyHash: bodyHash(`{}`), Nonce: make([]byte, jobs.MinNonceLength),
+			ExpiresAt: now.Unix() + 60, MaxResponseBytes: 1 << 20, Stream: true,
+		}
+	}
+	for name, admitted := range map[string]jobs.Spec{
+		"express mode":          spec("aiplatform.googleapis.com:443", "/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "alt=sse"),
+		"express mode, v1beta1": spec("aiplatform.googleapis.com:443", "/v1beta1/publishers/google/models/gemini-2.5-pro:generateContent", ""),
+		"global location":       spec("aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/global/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "alt=sse"),
+		"regional Gemini":       spec("us-central1-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/us-central1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "alt=sse"),
+		"Claude on Vertex":      spec("us-east5-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/us-east5/publishers/anthropic/models/claude-sonnet-4-5:streamRawPredict", ""),
+		"OpenAI-compatible":     spec("aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/global/endpoints/openapi/chat/completions", ""),
+	} {
+		if _, err := p.AuthorizeAt(admitted, now); err != nil {
+			t.Errorf("%s was refused: %v", name, err)
+		}
+	}
+	for name, refused := range map[string]jobs.Spec{
+		"a key in the query":      spec("aiplatform.googleapis.com:443", "/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent", "alt=sse&key=AIza-secret"),
+		"a region not listed":     spec("me-central1-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/me-central1/publishers/google/models/gemini-2.5-pro:generateContent", ""),
+		"another Vertex API":      spec("us-central1-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/us-central1/datasets", ""),
+		"a custom model endpoint": spec("us-central1-aiplatform.googleapis.com:443", "/v1/projects/p-123/locations/us-central1/endpoints/1234:predict", ""),
+	} {
+		if _, err := p.AuthorizeAt(refused, now); err == nil {
+			t.Errorf("%s was admitted", name)
+		}
 	}
 }

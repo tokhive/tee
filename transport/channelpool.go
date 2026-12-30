@@ -46,6 +46,18 @@ type channel struct {
 // wroteNothing reports whether no bytes were written to the wire.
 func (ch *channel) wroteNothing() bool { return ch.wrote == 0 }
 
+// ended reports whether the connection is already known to be closed by the
+// other end. Only a relayed stream can say: the tunnel is told when its peer
+// closes, while a direct TCP socket finds out on its next read or write.
+func (ch *channel) ended() bool {
+	conn := ch.conn
+	if wrapped, ok := conn.(interface{ NetConn() net.Conn }); ok {
+		conn = wrapped.NetConn() // the stream under the TLS session
+	}
+	stream, ok := conn.(interface{ Ended() bool })
+	return ok && stream.Ended()
+}
+
 // fail tags an exchange failure with the stage it happened in, so the reason
 // survives all the way to the Hub (see tee.ClassifyFailure) instead of being
 // flattened into "the response did not finish".
@@ -54,7 +66,8 @@ func (ch *channel) fail(stage string, err error) error {
 }
 
 // channelPool is the resident-connection pool for one (provider, host). It
-// tracks how many connections are alive and reaps those idle past the window.
+// tracks how many connections are alive and reaps those idle past the window or
+// closed by the other end while idle.
 //
 // active counts every live connection (idle or checked out) and is the bound
 // the per-host cap enforces; a healthy connection keeps its slot while it is
@@ -120,6 +133,24 @@ func (p *channelPool) acquire(ctx context.Context) (ch *channel, dial bool, err 
 	}
 }
 
+// redial closes a connection that turned out to be dead and keeps its slot for
+// the new one the caller dials in its place, or frees the slot when the pool
+// has shut down and nothing more may be dialed. Going back through acquire
+// instead could hand out another idle connection as dead as the first:
+// connections pooled together go idle together, and the upstream closes them
+// together.
+func (p *channelPool) redial(ch *channel) error {
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		p.drop(ch)
+		return net.ErrClosed
+	}
+	_ = ch.conn.Close()
+	return nil
+}
+
 // releaseSlot frees a slot reserved by a connection that failed to dial.
 func (p *channelPool) releaseSlot() {
 	p.mu.Lock()
@@ -153,7 +184,8 @@ func (p *channelPool) drop(ch *channel) {
 	p.mu.Unlock()
 }
 
-// expireIdle closes idle connections past the idle window. It is the lock-taking
+// expireIdle closes idle connections past the idle window, and those the other
+// end has closed. It is the lock-taking
 // entry point for the manager's background sweeper.
 func (p *channelPool) expireIdle() {
 	p.mu.Lock()
@@ -161,14 +193,15 @@ func (p *channelPool) expireIdle() {
 	p.expireIdleLocked()
 }
 
-// expireIdleLocked closes idle connections past the idle window. Caller holds
-// p.mu.
+// expireIdleLocked closes idle connections past the idle window, and those the
+// other end has closed: an upstream's own idle window can be the shorter one
+// (Google closes at four minutes). Caller holds p.mu.
 func (p *channelPool) expireIdleLocked() {
 	now := time.Now()
 	kept := p.idle[:0]
 	closedAny := false
 	for _, ch := range p.idle {
-		if now.Sub(ch.lastUsed) > p.mgr.idleTimeout {
+		if now.Sub(ch.lastUsed) > p.mgr.idleTimeout || ch.ended() {
 			p.active--
 			_ = ch.conn.Close()
 			closedAny = true
@@ -211,10 +244,7 @@ func (ch *channel) exchange(ctx context.Context, req tee.Request, onChunk func([
 	tm := tee.TimingsFrom(ctx)
 	ch.wrote = 0
 
-	head, err := buildRequestHead(req)
-	if err != nil {
-		return false, tee.Response{}, err
-	}
+	head := buildRequestHead(req)
 
 	// Clear any deadline a previous exchange's cancellation poke may have left,
 	// then bound this exchange by the caller's deadline. The socket deadline
@@ -262,6 +292,17 @@ func (ch *channel) exchange(ctx context.Context, req tee.Request, onChunk func([
 	resp, err := http.ReadResponse(ch.br, &http.Request{Method: req.Method})
 	if err != nil {
 		return false, tee.Response{}, ch.fail(tee.StageTTFB, fmt.Errorf("read response headers: %w", err))
+	}
+	// An answer in a coding the head asked for is decoded here, as the client
+	// written for decodes it, so the caller, the response cap and the
+	// receipt's stream digest all see the body the client would have seen.
+	// The headers that describe the encoded body go with it.
+	if body, decoded := decodedBody(req, resp.Header.Get("Content-Encoding"), resp.Body); decoded {
+		resp.Body = body
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
+		resp.ContentLength = -1
+		resp.Uncompressed = true
 	}
 	status = tee.Response{StatusCode: uint32(resp.StatusCode), Headers: resp.Header}
 
@@ -339,9 +380,16 @@ func (ch *channel) writeRequest(head, body []byte) (int, error) {
 // http.ReadResponse; the request itself is written byte-for-byte. There is no
 // gzip, no retry, no redirect, and no environment proxy here — every byte is
 // one the TEE decided to send, so the signed receipt can describe it exactly.
-func buildRequestHead(req tee.Request) ([]byte, error) {
-	if err := validRequestLine(req); err != nil {
-		return nil, err
+//
+// Google hosts and chatgpt.com are the exceptions: their requests are written
+// the way the client the market speaks as writes them, Accept-Encoding
+// included (see wire.go).
+func buildRequestHead(req tee.Request) []byte {
+	switch {
+	case writesLikeGo(req.Host):
+		return buildGoRequestHead(req)
+	case writesLikeCodex(req.Host):
+		return buildCodexRequestHead(req)
 	}
 	var buf bytes.Buffer
 
@@ -366,16 +414,13 @@ func buildRequestHead(req tee.Request) ([]byte, error) {
 		if reservedRequestHeader(name) {
 			continue
 		}
-		if err := validHeaderField(name, req.Headers[name]); err != nil {
-			return nil, err
-		}
 		fmt.Fprintf(&buf, "%s: %s\r\n", name, req.Headers[name])
 	}
 	// Always explicit, including zero, so a bodyless request still carries a
 	// legal Content-Length: 0 the same way the standard library rendered it.
 	fmt.Fprintf(&buf, "Content-Length: %d\r\n", len(req.Body))
 	buf.WriteString("\r\n")
-	return buf.Bytes(), nil
+	return buf.Bytes()
 }
 
 // reservedRequestHeader reports whether a header belongs to the framing of the
@@ -409,6 +454,18 @@ func validRequestLine(req tee.Request) error {
 	// end it, letting the rest become headers the receipt never described.
 	if strings.ContainsAny(target, " \t\r\n") {
 		return fmt.Errorf("transport: invalid request target %q", target)
+	}
+	return nil
+}
+
+func validRequestHeaders(headers map[string]string) error {
+	for name, value := range headers {
+		if reservedRequestHeader(name) {
+			continue
+		}
+		if err := validHeaderField(name, value); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -164,7 +164,7 @@ func TestBuildRequestRejectsLineBreaks(t *testing.T) {
 		"space":  {Method: "GET", Host: "api.example.com", Path: "/v1 a"},
 	}
 	for name, req := range cases {
-		if _, err := buildRequestHead(req); err == nil {
+		if err := validRequestLine(req); err == nil {
 			t.Errorf("%s: buildRequestHead accepted a line break", name)
 		}
 		if _, err := buildUpgradeBytes(req, "verified-key"); err == nil {

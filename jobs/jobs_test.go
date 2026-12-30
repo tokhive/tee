@@ -113,6 +113,8 @@ func TestValidateRejects(t *testing.T) {
 		{"relative path", func(s *Spec) { s.Path = "v1/responses" }, ErrInvalidPath},
 		{"traversal path", func(s *Spec) { s.Path = "/v1/../../admin" }, ErrInvalidPath},
 		{"path with space", func(s *Spec) { s.Path = "/v1/a b" }, ErrInvalidPath},
+		{"query with space", func(s *Spec) { s.Query = "a=1 b=2" }, ErrInvalidQuery},
+		{"query with line break", func(s *Spec) { s.Query = "a=1\r\nX-Evil: 1" }, ErrInvalidQuery},
 		{"short body hash", func(s *Spec) { s.BodyHash = s.BodyHash[:16] }, ErrInvalidBodyHash},
 		{"short nonce", func(s *Spec) { s.Nonce = s.Nonce[:4] }, ErrInvalidNonce},
 		{"empty nonce", func(s *Spec) { s.Nonce = nil }, ErrInvalidNonce},

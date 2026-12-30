@@ -624,6 +624,16 @@ func (s *Stream) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// Ended reports whether the stream has ended: the peer closed or reset it, or
+// the tunnel went down. Nothing more can be written to it, though bytes that
+// arrived before the end may still be read. False promises nothing, since the
+// end can arrive the moment after.
+func (s *Stream) Ended() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.eof
+}
+
 // grant adds credit the peer's reader freed and wakes any writer waiting on it.
 func (s *Stream) grant(n uint32) {
 	s.mu.Lock()

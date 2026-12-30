@@ -220,8 +220,8 @@ func (m *ChannelManager) reapIdle() {
 // waits for a returned connection or a freed slot, honouring ctx cancellation.
 //
 // Outcome: a request that wrote zero bytes to a dead pooled connection is
-// re-dialed once — nothing reached the agent or provider, so nothing was spent
-// twice. Once bytes are on the wire, failures are returned as-is and the
+// sent once more over a newly dialed connection — nothing reached the agent or
+// provider, so nothing was spent twice. Once bytes are on the wire, failures are returned as-is and the
 // connection is dropped, never pooled back half-open.
 //
 // An error from onChunk aborts the read; the connection is discarded because
@@ -247,6 +247,12 @@ func (m *ChannelManager) Do(ctx context.Context, req tee.Request, onChunk func(c
 	if onChunk == nil {
 		onChunk = func([]byte) error { return nil }
 	}
+	if err := validRequestLine(req); err != nil {
+		return tee.Response{}, err
+	}
+	if err := validRequestHeaders(req.Headers); err != nil {
+		return tee.Response{}, err
+	}
 
 	// The record carried by ctx collects this exchange's stages. It is nil
 	// whenever the caller is not instrumented, and every mark below is then a
@@ -260,15 +266,16 @@ func (m *ChannelManager) Do(ctx context.Context, req tee.Request, onChunk func(c
 	keep, status, err := ch.exchange(ctx, req, onChunk, m.readBufSize, onStart)
 	if err != nil && ch.wroteNothing() {
 		// A dead pooled socket cost this request nothing but the excursion.
-		// Nothing left the TEE, so re-dial exactly once instead of failing.
+		// Nothing left the TEE, so re-dial exactly once instead of failing —
+		// and dial, rather than take another pooled connection that may have
+		// died with this one.
 		//
 		// The second acquisition is marked too, so acquire and write carry the
 		// totals of a request that paid for both twice. That is what happened:
 		// the request really did pick up a connection, lose it unprompted, and
 		// pay for another.
-		m.release(ch, false)
 		tm.Mark(tee.StageAcquire)
-		ch, err = m.acquire(ctx, req)
+		ch, err = m.redial(ctx, req, ch)
 		if err != nil {
 			return tee.Response{}, timedOut(ctx, ownDeadline, err)
 		}
@@ -518,6 +525,21 @@ func (m *ChannelManager) acquire(ctx context.Context, req tee.Request) (*channel
 		ch.cold = false
 		return ch, nil
 	}
+	return m.dialChannel(ctx, req, pool)
+}
+
+// redial replaces a connection that died before a byte was written to it with
+// a newly dialed one, in the same slot.
+func (m *ChannelManager) redial(ctx context.Context, req tee.Request, dead *channel) (*channel, error) {
+	if err := dead.pool.redial(dead); err != nil {
+		return nil, &tee.StageError{Stage: tee.StageAcquire, Err: err}
+	}
+	return m.dialChannel(ctx, req, dead.pool)
+}
+
+// dialChannel dials a new connection into a slot of pool the caller holds, and
+// frees the slot when that fails.
+func (m *ChannelManager) dialChannel(ctx context.Context, req tee.Request, pool *channelPool) (*channel, error) {
 	conn, err := m.dialTCP(ctx, req)
 	if err != nil {
 		pool.releaseSlot()
