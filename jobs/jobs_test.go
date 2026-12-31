@@ -88,6 +88,13 @@ func TestValidateAcceptsValidSpec(t *testing.T) {
 	if err := validSpec(t).Validate(); err != nil {
 		t.Fatalf("valid spec rejected: %v", err)
 	}
+	encoded := validSpec(t)
+	encoded.Path = "/v1/a%20b"
+	encoded.Query = "q=a%20b&tab=a%09b"
+	encoded.Headers = map[string]string{"x-tab": "a\tb"}
+	if err := encoded.Validate(); err != nil {
+		t.Fatalf("percent-encoded target or tab in header rejected: %v", err)
+	}
 }
 
 func TestValidateRejects(t *testing.T) {
@@ -113,8 +120,10 @@ func TestValidateRejects(t *testing.T) {
 		{"relative path", func(s *Spec) { s.Path = "v1/responses" }, ErrInvalidPath},
 		{"traversal path", func(s *Spec) { s.Path = "/v1/../../admin" }, ErrInvalidPath},
 		{"path with space", func(s *Spec) { s.Path = "/v1/a b" }, ErrInvalidPath},
+		{"path with control byte", func(s *Spec) { s.Path = "/v1/a\x7fb" }, ErrInvalidPath},
 		{"query with space", func(s *Spec) { s.Query = "a=1 b=2" }, ErrInvalidQuery},
 		{"query with line break", func(s *Spec) { s.Query = "a=1\r\nX-Evil: 1" }, ErrInvalidQuery},
+		{"query with control byte", func(s *Spec) { s.Query = "a=1\x7f" }, ErrInvalidQuery},
 		{"short body hash", func(s *Spec) { s.BodyHash = s.BodyHash[:16] }, ErrInvalidBodyHash},
 		{"short nonce", func(s *Spec) { s.Nonce = s.Nonce[:4] }, ErrInvalidNonce},
 		{"empty nonce", func(s *Spec) { s.Nonce = nil }, ErrInvalidNonce},
@@ -128,6 +137,36 @@ func TestValidateRejects(t *testing.T) {
 		{
 			"header value with CRLF",
 			func(s *Spec) { s.Headers["x-a"] = "a\r\nX-Evil: 1" },
+			ErrInvalidHeaders,
+		},
+		{
+			"header value with DEL",
+			func(s *Spec) { s.Headers["x-a"] = "a\x7fb" },
+			ErrInvalidHeaders,
+		},
+		{
+			"header value with control byte",
+			func(s *Spec) { s.Headers["x-a"] = "a\x01b" },
+			ErrInvalidHeaders,
+		},
+		{
+			"keep-alive header",
+			func(s *Spec) { s.Headers["keep-alive"] = "timeout=5" },
+			ErrInvalidHeaders,
+		},
+		{
+			"proxy-connection header",
+			func(s *Spec) { s.Headers["proxy-connection"] = "keep-alive" },
+			ErrInvalidHeaders,
+		},
+		{
+			"trailer header",
+			func(s *Spec) { s.Headers["trailer"] = "x-a" },
+			ErrInvalidHeaders,
+		},
+		{
+			"proxy-authenticate header",
+			func(s *Spec) { s.Headers["proxy-authenticate"] = "Basic" },
 			ErrInvalidHeaders,
 		},
 		{
