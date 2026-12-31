@@ -218,13 +218,59 @@ func TestChannelRejectsInvalidDirectRequestFields(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			req := tee.Request{Method: "GET", Host: "example.com", Path: "/v1", Headers: map[string]string{"X-Test": "ok"}}
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				fmt.Fprint(w, "ok")
+			}))
+			defer srv.Close()
+			cm := newTestManager(t)
+			req := tee.Request{Method: "GET", Host: hostOf(srv), Path: "/v1", Headers: map[string]string{"X-Test": "ok"}}
 			test.edit(&req)
-			if _, err := buildRequestHead(req); err == nil {
-				t.Fatal("buildRequestHead accepted invalid request")
+			if _, err := cm.Do(context.Background(), testReq(req), func([]byte) error { return nil }); err == nil {
+				t.Fatal("Do accepted invalid request")
 			}
 			if _, err := buildUpgradeBytes(req, "key"); err == nil {
 				t.Fatal("buildUpgradeBytes accepted invalid request")
+			}
+			if hits.Load() != 0 {
+				t.Fatalf("upstream received %d requests, want 0", hits.Load())
+			}
+		})
+	}
+}
+
+// Every wire head the TEE writes owns the request's framing, including the
+// Go and Codex clients' heads, so a caller's framing header never reaches the
+// Provider on any host.
+func TestRequestHeadsDropFramingHeaders(t *testing.T) {
+	for _, host := range []string{"api.example.com", "cloudcode-pa.googleapis.com:443", "chatgpt.com:443"} {
+		t.Run(host, func(t *testing.T) {
+			head := string(buildRequestHead(tee.Request{
+				Method: "POST",
+				Host:   host,
+				Path:   "/v1/messages",
+				Headers: map[string]string{
+					"Host":              "evil.example",
+					"Connection":        "close",
+					"Content-Length":    "99",
+					"Transfer-Encoding": "chunked",
+					"Keep-Alive":        "timeout=5",
+					"X-Custom":          "kept",
+				},
+				Body: []byte("abc"),
+			}))
+			lower := strings.ToLower(head)
+			for _, unwanted := range []string{"evil.example", "transfer-encoding", "chunked", "content-length: 99", "keep-alive: timeout"} {
+				if strings.Contains(lower, unwanted) {
+					t.Fatalf("head carries %q, which the TEE owns:\n%s", unwanted, head)
+				}
+			}
+			if !strings.Contains(lower, "x-custom: kept\r\n") {
+				t.Fatalf("caller header dropped:\n%s", head)
+			}
+			if !strings.Contains(lower, "content-length: 3\r\n") {
+				t.Fatalf("head has no length for its own body:\n%s", head)
 			}
 		})
 	}

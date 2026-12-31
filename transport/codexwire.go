@@ -123,6 +123,11 @@ func buildCodexRequestHead(req tee.Request) []byte {
 	type header struct{ name, value string }
 	headers := make([]header, 0, len(req.Headers))
 	for name, value := range req.Headers {
+		// Framing and connection headers belong to this exchange, not to the
+		// caller's spec; the same boundary as buildRequestHead.
+		if reservedRequestHeader(name) {
+			continue
+		}
 		headers = append(headers, header{strings.ToLower(name), value})
 	}
 	sort.Slice(headers, func(i, j int) bool {
