@@ -231,7 +231,7 @@ func checkQuery(spec jobs.Spec, rule Rule) error {
 // Comparison is case-insensitive because DNS is.
 func hostMatches(allowed, requested string) bool {
 	normalise := func(host string) string {
-		host = strings.ToLower(strings.TrimSpace(host))
+		host = strings.ToLower(host)
 		if strings.Contains(host, ":") {
 			return host
 		}

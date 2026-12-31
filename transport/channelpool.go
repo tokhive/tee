@@ -597,12 +597,11 @@ func buildUpgradeBytes(req tee.Request, key string) ([]byte, error) {
 // reservedUpgradeHeader reports whether a header belongs to the opening
 // handshake and must not be copied from the caller's spec.
 func reservedUpgradeHeader(name string) bool {
+	if reservedRequestHeader(name) {
+		return true
+	}
 	switch strings.ToLower(name) {
-	case "host", "connection", "upgrade", "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions",
-		// Framing headers have no meaning before a successful 101, and a
-		// caller-supplied one would only be read as part of the handshake.
-		"content-length", "transfer-encoding", "keep-alive", "proxy-connection",
-		"te", "trailer", "proxy-authorization", "proxy-authenticate":
+	case "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions":
 		return true
 	}
 	return false

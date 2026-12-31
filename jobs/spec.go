@@ -286,8 +286,8 @@ func ValidateHostShape(host string, maxLen int) error {
 	if host == "" || len(host) > maxLen {
 		return fmt.Errorf("is empty or over %d bytes", maxLen)
 	}
-	if strings.ContainsAny(host, " \t\r\n") {
-		return errors.New("contains whitespace")
+	if hasForbiddenTargetByte(host) {
+		return errors.New("contains whitespace or a control character")
 	}
 	// A job targets one absolute host:port. Anything carrying a scheme, path,
 	// or userinfo is a sign that the Hub passed through an attacker-controlled
@@ -397,6 +397,9 @@ var forbiddenHeaders = []string{
 	"proxy-connection",
 	"proxy-authorization",
 	"proxy-authenticate",
+	"sec-websocket-key",
+	"sec-websocket-version",
+	"sec-websocket-extensions",
 	"te",
 	"trailer",
 	"upgrade",

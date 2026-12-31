@@ -117,6 +117,8 @@ func TestValidateRejects(t *testing.T) {
 		{"host with scheme", func(s *Spec) { s.Host = "https://api.openai.com" }, ErrInvalidHost},
 		{"host with userinfo", func(s *Spec) { s.Host = "user@api.openai.com" }, ErrInvalidHost},
 		{"host with bad port", func(s *Spec) { s.Host = "api.openai.com:https" }, ErrInvalidHost},
+		{"host with control byte", func(s *Spec) { s.Host = "api.openai.com\x7f" }, ErrInvalidHost},
+		{"host with vertical tab", func(s *Spec) { s.Host = "\x0bapi.openai.com" }, ErrInvalidHost},
 		{"relative path", func(s *Spec) { s.Path = "v1/responses" }, ErrInvalidPath},
 		{"traversal path", func(s *Spec) { s.Path = "/v1/../../admin" }, ErrInvalidPath},
 		{"path with space", func(s *Spec) { s.Path = "/v1/a b" }, ErrInvalidPath},
@@ -167,6 +169,21 @@ func TestValidateRejects(t *testing.T) {
 		{
 			"proxy-authenticate header",
 			func(s *Spec) { s.Headers["proxy-authenticate"] = "Basic" },
+			ErrInvalidHeaders,
+		},
+		{
+			"sec-websocket-key header",
+			func(s *Spec) { s.Headers["sec-websocket-key"] = "caller" },
+			ErrInvalidHeaders,
+		},
+		{
+			"sec-websocket-version header",
+			func(s *Spec) { s.Headers["sec-websocket-version"] = "13" },
+			ErrInvalidHeaders,
+		},
+		{
+			"sec-websocket-extensions header",
+			func(s *Spec) { s.Headers["sec-websocket-extensions"] = "permessage-deflate" },
 			ErrInvalidHeaders,
 		},
 		{
