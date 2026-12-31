@@ -123,6 +123,159 @@ func TestChannelBasicExchange(t *testing.T) {
 	}
 }
 
+// TestChannelOwnsFramingHeaders pins the boundary the TEE signs: a caller
+// cannot smuggle a second Host, a different Content-Length, or a
+// Transfer-Encoding into what the TEE sends upstream.
+func TestChannelOwnsFramingHeaders(t *testing.T) {
+	var got struct {
+		host     string
+		length   int64
+		transfer []string
+		custom   string
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.host = r.Host
+		got.length = r.ContentLength
+		got.transfer = r.TransferEncoding
+		got.custom = r.Header.Get("X-Custom")
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+
+	cm := newTestManager(t)
+	resp, err := cm.Do(context.Background(),
+		testReq(tee.Request{
+			Method: "POST",
+			Host:   hostOf(srv),
+			Path:   "/v1/messages",
+			Headers: map[string]string{
+				"Host":              "evil.example",
+				"Connection":        "close",
+				"Content-Length":    "99",
+				"Transfer-Encoding": "chunked",
+				"X-Custom":          "kept",
+			},
+			Body: []byte("abc"),
+		}),
+		func([]byte) error { return nil })
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got.host != hostOf(srv) {
+		t.Errorf("upstream host = %q, want %q", got.host, hostOf(srv))
+	}
+	if got.length != 3 {
+		t.Errorf("content length = %d, want 3", got.length)
+	}
+	if len(got.transfer) != 0 {
+		t.Errorf("transfer encoding = %v, want none", got.transfer)
+	}
+	if got.custom != "kept" {
+		t.Errorf("X-Custom = %q, want kept", got.custom)
+	}
+}
+
+// TestChannelRejectsHeaderInjection covers the other half: a value that would
+// split into two headers is refused before anything reaches the Provider.
+func TestChannelRejectsHeaderInjection(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+
+	cm := newTestManager(t)
+	_, err := cm.Do(context.Background(),
+		testReq(tee.Request{
+			Method:  "GET",
+			Host:    hostOf(srv),
+			Path:    "/",
+			Headers: map[string]string{"X-Evil": "a\r\nX-Injected: 1"},
+		}),
+		func([]byte) error { return nil })
+	if err == nil {
+		t.Fatal("injected header was forwarded")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("upstream received %d requests, want 0", hits.Load())
+	}
+}
+
+func TestChannelRejectsInvalidDirectRequestFields(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*tee.Request)
+	}{
+		{"empty target", func(r *tee.Request) { r.Path = "" }},
+		{"method control", func(r *tee.Request) { r.Method = "GE\x00T" }},
+		{"unicode header name", func(r *tee.Request) { r.Headers["X-☃"] = "ok" }},
+		{"vertical tab value", func(r *tee.Request) { r.Headers["X-Test"] = "a\v" }},
+		{"delete value", func(r *tee.Request) { r.Headers["X-Test"] = "a\x7f" }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				fmt.Fprint(w, "ok")
+			}))
+			defer srv.Close()
+			cm := newTestManager(t)
+			req := tee.Request{Method: "GET", Host: hostOf(srv), Path: "/v1", Headers: map[string]string{"X-Test": "ok"}}
+			test.edit(&req)
+			if _, err := cm.Do(context.Background(), testReq(req), func([]byte) error { return nil }); err == nil {
+				t.Fatal("Do accepted invalid request")
+			}
+			if _, err := buildUpgradeBytes(req, "key"); err == nil {
+				t.Fatal("buildUpgradeBytes accepted invalid request")
+			}
+			if hits.Load() != 0 {
+				t.Fatalf("upstream received %d requests, want 0", hits.Load())
+			}
+		})
+	}
+}
+
+// Every wire head the TEE writes owns the request's framing, including the
+// Go and Codex clients' heads, so a caller's framing header never reaches the
+// Provider on any host.
+func TestRequestHeadsDropFramingHeaders(t *testing.T) {
+	for _, host := range []string{"api.example.com", "cloudcode-pa.googleapis.com:443", "chatgpt.com:443"} {
+		t.Run(host, func(t *testing.T) {
+			head := string(buildRequestHead(tee.Request{
+				Method: "POST",
+				Host:   host,
+				Path:   "/v1/messages",
+				Headers: map[string]string{
+					"Host":              "evil.example",
+					"Connection":        "close",
+					"Content-Length":    "99",
+					"Transfer-Encoding": "chunked",
+					"Keep-Alive":        "timeout=5",
+					"X-Custom":          "kept",
+				},
+				Body: []byte("abc"),
+			}))
+			lower := strings.ToLower(head)
+			for _, unwanted := range []string{"evil.example", "transfer-encoding", "chunked", "content-length: 99", "keep-alive: timeout"} {
+				if strings.Contains(lower, unwanted) {
+					t.Fatalf("head carries %q, which the TEE owns:\n%s", unwanted, head)
+				}
+			}
+			if !strings.Contains(lower, "x-custom: kept\r\n") {
+				t.Fatalf("caller header dropped:\n%s", head)
+			}
+			if !strings.Contains(lower, "content-length: 3\r\n") {
+				t.Fatalf("head has no length for its own body:\n%s", head)
+			}
+		})
+	}
+}
+
 // TestChannelReportsResponseStart pins the transport half of the start-frame
 // contract: the onStart callback fires exactly once, as soon as the response
 // headers are parsed and before the first body chunk, carrying the status and

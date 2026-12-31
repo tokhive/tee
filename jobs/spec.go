@@ -205,6 +205,9 @@ func (s Spec) Validate() error {
 	if len(s.Query) > MaxQueryLength {
 		return fmt.Errorf("%w: length %d exceeds %d", ErrInvalidQuery, len(s.Query), MaxQueryLength)
 	}
+	if hasForbiddenTargetByte(s.Query) {
+		return fmt.Errorf("%w: contains whitespace or control characters", ErrInvalidQuery)
+	}
 	if err := validateHeaders(s.Headers); err != nil {
 		return err
 	}
@@ -283,8 +286,8 @@ func ValidateHostShape(host string, maxLen int) error {
 	if host == "" || len(host) > maxLen {
 		return fmt.Errorf("is empty or over %d bytes", maxLen)
 	}
-	if strings.ContainsAny(host, " \t\r\n") {
-		return errors.New("contains whitespace")
+	if hasForbiddenTargetByte(host) {
+		return errors.New("contains whitespace or a control character")
 	}
 	// A job targets one absolute host:port. Anything carrying a scheme, path,
 	// or userinfo is a sign that the Hub passed through an attacker-controlled
@@ -327,10 +330,35 @@ func validatePath(path string) error {
 			return fmt.Errorf("%w: %q contains a traversal segment", ErrInvalidPath, path)
 		}
 	}
-	if strings.ContainsAny(path, " \t\r\n") {
-		return fmt.Errorf("%w: %q contains whitespace", ErrInvalidPath, path)
+	if hasForbiddenTargetByte(path) {
+		return fmt.Errorf("%w: %q contains whitespace or a control character", ErrInvalidPath, path)
 	}
 	return nil
+}
+
+// hasForbiddenTargetByte reports whether s has a byte that cannot appear raw
+// in a request target: space, another control byte, or DEL. Percent-encoded
+// values are untouched. It matches the transport's request-line check.
+func hasForbiddenTargetByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b <= 0x20 || b == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// hasForbiddenHeaderValueByte reports whether s has a control byte other than
+// HTAB, or DEL. It matches the transport's header-value check.
+func hasForbiddenHeaderValueByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x20 && b != '\t' || b == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // validateHeaders enforces the shape of caller-supplied headers. The TEE strips
@@ -347,7 +375,7 @@ func validateHeaders(headers map[string]string) error {
 		if !IsToken(name) {
 			return fmt.Errorf("%w: %q is not a valid header name", ErrInvalidHeaders, name)
 		}
-		if strings.ContainsAny(value, "\r\n\x00") {
+		if hasForbiddenHeaderValueByte(value) {
 			return fmt.Errorf("%w: %q contains a control character", ErrInvalidHeaders, name)
 		}
 		if IsForbiddenHeader(name) {
@@ -365,8 +393,15 @@ var forbiddenHeaders = []string{
 	"content-length",
 	"transfer-encoding",
 	"connection",
+	"keep-alive",
+	"proxy-connection",
 	"proxy-authorization",
+	"proxy-authenticate",
+	"sec-websocket-key",
+	"sec-websocket-version",
+	"sec-websocket-extensions",
 	"te",
+	"trailer",
 	"upgrade",
 }
 

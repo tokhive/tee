@@ -247,6 +247,12 @@ func (m *ChannelManager) Do(ctx context.Context, req tee.Request, onChunk func(c
 	if onChunk == nil {
 		onChunk = func([]byte) error { return nil }
 	}
+	if err := validRequestLine(req); err != nil {
+		return tee.Response{}, err
+	}
+	if err := validRequestHeaders(req.Headers); err != nil {
+		return tee.Response{}, err
+	}
 
 	// The record carried by ctx collects this exchange's stages. It is nil
 	// whenever the caller is not instrumented, and every mark below is then a

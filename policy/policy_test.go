@@ -470,6 +470,8 @@ func TestHostMatches(t *testing.T) {
 		{"api.openai.com", "api.openai.com:8443", false},
 		{"api.openai.com", "api.openai.com.evil.com", false},
 		{"api.openai.com", "evil.com", false},
+		{"api.openai.com", "\u00a0api.openai.com", false},
+		{"api.openai.com", "api.openai.com ", false},
 	}
 
 	for _, tc := range cases {

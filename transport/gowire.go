@@ -64,6 +64,11 @@ func buildGoRequestHead(req tee.Request) []byte {
 	headers := make([]header, 0, len(req.Headers))
 	userAgent := goDefaultUserAgent
 	for name, value := range req.Headers {
+		// Framing and connection headers belong to this exchange, not to the
+		// caller's spec; the same boundary as buildRequestHead.
+		if reservedRequestHeader(name) {
+			continue
+		}
 		canonical := textproto.CanonicalMIMEHeaderKey(name)
 		if canonical == "User-Agent" {
 			userAgent = value
